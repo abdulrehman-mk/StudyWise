@@ -102,3 +102,13 @@ Open `http://localhost:5173` in your browser.
    ```powershell
    python backend/test_topics.py
    ```
+
+4. **Input Validation Suite** (offline, never touches the database):
+   ```powershell
+   python backend/test_validation.py
+   ```
+
+5. **Connection Pool Suite** (offline):
+   ```powershell
+   python backend/test_pool.py
+   ```

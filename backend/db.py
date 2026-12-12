@@ -5,8 +5,12 @@ from datetime import datetime, timezone, timedelta
 import secrets
 import hashlib
 import math
+import atexit
+import threading
 import psycopg2
+import psycopg2.extensions
 from psycopg2.extras import RealDictCursor
+from psycopg2.pool import ThreadedConnectionPool, PoolError
 from dotenv import load_dotenv
 
 # Load environment variables from .env located in the backend directory
@@ -17,26 +21,168 @@ def get_database_url():
     """Retrieve the PostgreSQL connection string from the environment."""
     return os.getenv("DATABASE_URL")
 
-def get_db_connection(retries: int = 2, delay: float = 0.5):
+# ---------------------------------------------------------------------------
+# Connection pool
+#
+# Opening a TLS connection to Neon costs one to several seconds, and a single
+# API request can touch the database 2-3 times. Connections are therefore
+# kept open in a thread-safe pool and reused. Callers keep the same pattern:
+#     conn = get_db_connection() ... conn.close()
+# where close() hands the connection back to the pool instead of dropping it.
+# ---------------------------------------------------------------------------
+POOL_MIN_CONN = int(os.getenv("DB_POOL_MIN", "1"))
+POOL_MAX_CONN = int(os.getenv("DB_POOL_MAX", "10"))
+POOL_WAIT_SECONDS = 15        # how long a request waits for a free connection
+IDLE_PING_SECONDS = 30        # re-check connections idle longer than this
+
+_pool = None
+_pool_lock = threading.Lock()
+_pool_slots = threading.BoundedSemaphore(POOL_MAX_CONN)
+_last_used = {}  # id(raw connection) -> time.monotonic() when last returned
+
+
+def _connect_kwargs():
+    return {
+        "cursor_factory": RealDictCursor,
+        "connect_timeout": 10,
+        # TCP keepalives so idle pooled connections are not silently dropped
+        "keepalives": 1,
+        "keepalives_idle": 30,
+        "keepalives_interval": 10,
+        "keepalives_count": 3,
+    }
+
+
+def _get_pool():
+    """Create the pool on first use (so importing this module never hits the network)."""
+    global _pool
+    if _pool is None:
+        with _pool_lock:
+            if _pool is None:
+                db_url = get_database_url()
+                if not db_url or "username:password" in db_url:
+                    raise ValueError("DATABASE_URL is not configured properly in backend/.env.")
+                _pool = ThreadedConnectionPool(POOL_MIN_CONN, POOL_MAX_CONN, db_url, **_connect_kwargs())
+    return _pool
+
+
+def _is_alive(raw_conn) -> bool:
+    """Cheap liveness check for a connection that has been idle for a while."""
+    if raw_conn.closed:
+        return False
+    try:
+        with raw_conn.cursor() as cur:
+            cur.execute("SELECT 1;")
+        raw_conn.rollback()
+        return True
+    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        return False
+
+
+class PooledConnection:
     """
-    Establish and return a new PostgreSQL connection with dictionary cursor support.
-    Includes automated retry for transient serverless Neon cloud disconnects.
-    Caller is responsible for closing the connection.
+    Wraps a pooled psycopg2 connection. Behaves like the connection itself
+    (cursor, commit, rollback, ...), but close() returns it to the pool.
     """
-    db_url = get_database_url()
-    if not db_url or "username:password" in db_url:
-        raise ValueError("DATABASE_URL is not configured properly in backend/.env.")
-    
-    last_err = None
-    for attempt in range(retries + 1):
+
+    def __init__(self, pool, raw_conn, autocommit=False):
+        self._pool = pool
+        self._conn = raw_conn
+        self._released = False
+        if autocommit:
+            # Single-statement reads: skip the BEGIN/ROLLBACK round trips
+            raw_conn.autocommit = True
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+
+    def close(self):
+        if self._released:
+            return
+        self._released = True
+        raw = self._conn
         try:
-            return psycopg2.connect(db_url, cursor_factory=RealDictCursor)
-        except (psycopg2.OperationalError, psycopg2.DatabaseError) as err:
-            last_err = err
-            if attempt < retries:
-                time.sleep(delay * (attempt + 1))
-            else:
-                raise last_err
+            broken = bool(raw.closed)
+            if not broken:
+                try:
+                    # Never hand an open or failed transaction to the next request
+                    if raw.get_transaction_status() != psycopg2.extensions.TRANSACTION_STATUS_IDLE:
+                        raw.rollback()
+                    if raw.autocommit:
+                        raw.autocommit = False  # pooled connections default to transactions
+                    _last_used[id(raw)] = time.monotonic()
+                except Exception:
+                    # Any doubt about the connection's state: throw it away
+                    broken = True
+            if broken:
+                _last_used.pop(id(raw), None)
+            self._pool.putconn(raw, close=broken)
+        finally:
+            # Always free the slot, or the pool would slowly run dry
+            _pool_slots.release()
+
+    def __del__(self):
+        # Safety net: a connection dropped without close() still goes back
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+def get_db_connection(retries: int = 2, delay: float = 0.5, autocommit: bool = False):
+    """
+    Borrow a PostgreSQL connection (dictionary cursors) from the shared pool.
+    Retries transient Neon disconnects. Call close() when done to return it.
+
+    autocommit=True is for functions that run a single read-only statement:
+    each statement then costs one network round trip instead of three
+    (BEGIN, statement, ROLLBACK). Anything needing atomicity or row locks
+    must keep the default transactional mode.
+    """
+    pool = _get_pool()
+    if not _pool_slots.acquire(timeout=POOL_WAIT_SECONDS):
+        raise psycopg2.OperationalError("Database is busy: no free connection in the pool.")
+
+    last_err = None
+    try:
+        for attempt in range(retries + 1):
+            try:
+                raw = pool.getconn()
+                last = _last_used.get(id(raw))
+                idle_for = time.monotonic() - last if last is not None else 0
+                if raw.closed or (idle_for > IDLE_PING_SECONDS and not _is_alive(raw)):
+                    # Stale (e.g. Neon suspended the compute): discard and retry
+                    _last_used.pop(id(raw), None)
+                    pool.putconn(raw, close=True)
+                    raise psycopg2.OperationalError("Stale pooled connection discarded.")
+                return PooledConnection(pool, raw, autocommit=autocommit)
+            except (psycopg2.OperationalError, psycopg2.DatabaseError, PoolError) as err:
+                last_err = err
+                if attempt < retries:
+                    time.sleep(delay * (attempt + 1))
+        raise last_err
+    except BaseException:
+        _pool_slots.release()
+        raise
+
+
+def close_pool():
+    """Close every pooled connection (called on interpreter exit)."""
+    global _pool
+    with _pool_lock:
+        if _pool is not None:
+            _pool.closeall()
+            _pool = None
+            _last_used.clear()
+
+
+atexit.register(close_pool)
 
 def init_db():
     """
@@ -179,7 +325,7 @@ def test_db_connection():
 
 def find_student_by_email(email):
     """Find a student by email address (case-insensitive) using parameterized query."""
-    conn = get_db_connection()
+    conn = get_db_connection(autocommit=True)
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -193,7 +339,7 @@ def find_student_by_email(email):
 
 def find_student_by_id(student_id):
     """Find a student by ID using parameterized query."""
-    conn = get_db_connection()
+    conn = get_db_connection(autocommit=True)
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -255,7 +401,7 @@ def get_student_by_token(token):
     Validate a session token and return the associated student.
     Returns None if token is invalid or expired.
     """
-    conn = get_db_connection()
+    conn = get_db_connection(autocommit=True)
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -291,7 +437,7 @@ def delete_session(token):
 
 def get_student_courses(student_id):
     """Retrieve all courses for a specific student, ordered by newest first."""
-    conn = get_db_connection()
+    conn = get_db_connection(autocommit=True)
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -309,7 +455,7 @@ def get_student_courses(student_id):
 
 def get_course_by_id(course_id, student_id):
     """Retrieve a single course ensuring it belongs to the given student."""
-    conn = get_db_connection()
+    conn = get_db_connection(autocommit=True)
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -393,7 +539,7 @@ def delete_course(course_id, student_id):
 
 def course_exists_for_student(student_id, course_name, exclude_id=None):
     """Check if a course with the same name already exists for the student (case-insensitive)."""
-    conn = get_db_connection()
+    conn = get_db_connection(autocommit=True)
     try:
         with conn.cursor() as cur:
             if exclude_id:
@@ -420,7 +566,7 @@ def course_exists_for_student(student_id, course_name, exclude_id=None):
 
 def get_student_topics_count(student_id):
     """Return total number of topics across all courses belonging to the student."""
-    conn = get_db_connection()
+    conn = get_db_connection(autocommit=True)
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -441,60 +587,82 @@ def get_course_topics(course_id, student_id):
     """
     Retrieve all topics for a given course, verifying course ownership.
     Returns None if the course does not belong to the student.
+    One query: the LEFT JOIN returns no rows when the course is not the student's.
     """
-    conn = get_db_connection()
+    conn = get_db_connection(autocommit=True)
     try:
         with conn.cursor() as cur:
-            # Verify ownership
-            cur.execute(
-                "SELECT id FROM courses WHERE id = %s AND student_id = %s;",
-                (course_id, student_id)
-            )
-            if not cur.fetchone():
-                return None
-
             cur.execute(
                 """
-                SELECT id, course_id, topic_name, confidence, readiness_status, created_at
-                FROM topics
-                WHERE course_id = %s
-                ORDER BY id ASC;
+                SELECT t.id, t.course_id, t.topic_name, t.confidence, t.readiness_status, t.created_at
+                FROM courses c
+                LEFT JOIN topics t ON t.course_id = c.id
+                WHERE c.id = %s AND c.student_id = %s
+                ORDER BY t.id ASC;
                 """,
-                (course_id,)
+                (course_id, student_id)
             )
-            return cur.fetchall()
+            rows = cur.fetchall()
+        if not rows:
+            return None
+        return [r for r in rows if r["id"] is not None]
     finally:
         conn.close()
 
 def get_courses_with_topics(student_id):
-    """Retrieve all courses for a student with their embedded topics for dashboard rendering."""
-    courses = get_student_courses(student_id)
+    """
+    Retrieve all courses for a student with their embedded topics for dashboard rendering.
+    Uses a single joined query (newest course first, topics in creation order).
+    """
+    conn = get_db_connection(autocommit=True)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT c.id AS c_id, c.student_id AS c_student_id, c.course_name, c.course_code,
+                       c.created_at AS c_created_at,
+                       t.id AS t_id, t.course_id AS t_course_id, t.topic_name, t.confidence,
+                       t.readiness_status, t.created_at AS t_created_at
+                FROM courses c
+                LEFT JOIN topics t ON t.course_id = c.id
+                WHERE c.student_id = %s
+                ORDER BY c.id DESC, t.id ASC;
+                """,
+                (student_id,)
+            )
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+
     result = []
-    for c in courses:
-        topics = get_course_topics(c["id"], student_id) or []
-        result.append({
-            "id": c["id"],
-            "studentId": c["student_id"],
-            "courseName": c["course_name"],
-            "courseCode": c["course_code"],
-            "createdAt": c["created_at"].isoformat() if c.get("created_at") else None,
-            "topics": [
-                {
-                    "id": t["id"],
-                    "courseId": t["course_id"],
-                    "topicName": t["topic_name"],
-                    "confidence": t["confidence"],
-                    "readinessStatus": t["readiness_status"],
-                    "createdAt": t["created_at"].isoformat() if t.get("created_at") else None
-                }
-                for t in topics
-            ]
-        })
+    by_id = {}
+    for r in rows:
+        course = by_id.get(r["c_id"])
+        if course is None:
+            course = {
+                "id": r["c_id"],
+                "studentId": r["c_student_id"],
+                "courseName": r["course_name"],
+                "courseCode": r["course_code"],
+                "createdAt": r["c_created_at"].isoformat() if r.get("c_created_at") else None,
+                "topics": []
+            }
+            by_id[r["c_id"]] = course
+            result.append(course)
+        if r["t_id"] is not None:
+            course["topics"].append({
+                "id": r["t_id"],
+                "courseId": r["t_course_id"],
+                "topicName": r["topic_name"],
+                "confidence": r["confidence"],
+                "readinessStatus": r["readiness_status"],
+                "createdAt": r["t_created_at"].isoformat() if r.get("t_created_at") else None
+            })
     return result
 
 def topic_exists_for_course(course_id, topic_name, exclude_id=None):
     """Check if a topic with the same name already exists in the course (case-insensitive)."""
-    conn = get_db_connection()
+    conn = get_db_connection(autocommit=True)
     try:
         with conn.cursor() as cur:
             if exclude_id:
@@ -769,7 +937,7 @@ def get_valid_reset_token(token_hash: str):
       3. Token has not expired (within 15 minutes)
     Returns: (token_record, error_message)
     """
-    conn = get_db_connection()
+    conn = get_db_connection(autocommit=True)
     try:
         with conn.cursor() as cur:
             cur.execute(
