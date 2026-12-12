@@ -30,31 +30,34 @@ University Final Year Project (FYP) prototype built with React (Vite), Python Fl
 ## Database Schema (Neon PostgreSQL)
 - **`students`**: User credentials with Werkzeug scrypt password hashing.
 - **`student_sessions`**: Active session tokens with expiration and cascade deletion.
-- **`courses`**: Coursework modules assigned per student (`ON DELETE CASCADE`).
-- **`topics`**: Topic entities assigned per course with confidence rating (`Low`, `Medium`, `High`) and readiness status (`ON DELETE CASCADE`).
+- **`courses`**: Courses per student, with an optional exam date (`ON DELETE CASCADE`).
+- **`topics`**: Topics per course with importance and confidence (`Low`, `Medium`, `High`) and a readiness status (`ON DELETE CASCADE`).
+- **`password_reset_tokens`** and **`password_reset_rate_limits`**: Hashed single-use reset tokens and request rate limiting.
 
 ---
 
 ## Folder Structure
 ```
-fyp-studywise/
+StudyWise/
 ├── backend/
-│   ├── app.py             # Flask application, endpoints (auth, courses, topics, dashboard, suggestions)
-│   ├── catalog.py         # Curated degree programs, courses, and topic catalogs
-│   ├── db.py              # PostgreSQL schema, connection pooling & parameterized queries
-│   ├── requirements.txt   # Minimal backend dependencies
-│   ├── test_phase2.py     # Automated test suite for registration/login/security
-│   ├── test_courses.py    # Automated test suite for course CRUD & isolation
-│   ├── test_topics.py     # Automated test suite for topics, suggestions & dashboard summary
-│   ├── .env               # Local environment variables (ignored by git)
-│   └── .env.example       # Example environment variables template
+│   ├── app.py             # Flask API: auth, courses, topics, dashboard, suggestions
+│   ├── db.py              # PostgreSQL schema, connection pool and parameterized queries
+│   ├── validators.py      # Server-side input validation for every endpoint
+│   ├── catalog.py         # Curated programs, courses and topics for suggestions
+│   ├── email_service.py   # SMTP delivery for password reset emails
+│   ├── requirements.txt   # Backend dependencies
+│   └── .env.example       # Environment variable template (.env itself is git-ignored)
 ├── frontend/
 │   ├── src/
-│   │   ├── App.jsx        # Dashboard, Course & Topic management, Registration & Login
-│   │   ├── App.css        # Academic design system styling & component styles
-│   │   └── index.css      # Core styles & variables
-│   └── package.json       # React & Vite dependencies
-└── .gitignore             # Ignores .env, node_modules, etc.
+│   │   ├── App.jsx        # App shell, pages and forms
+│   │   ├── ui.jsx         # Shared UI components (icons, readiness, notices)
+│   │   ├── validation.js  # Client-side validation mirroring validators.py
+│   │   ├── dates.js       # Calendar date helpers for exam dates
+│   │   ├── readiness.js   # Readiness labels and counts
+│   │   ├── App.css        # Component styles
+│   │   └── index.css      # Theme tokens (light and dark)
+│   └── package.json       # React and Vite dependencies
+└── .gitignore
 ```
 
 ---
@@ -83,32 +86,3 @@ cd frontend
 npm run dev
 ```
 Open `http://localhost:5173` in your browser.
-
----
-
-## Running the Automated Test Suite
-
-1. **Authentication & Session Suite**:
-   ```powershell
-   python backend/test_phase2.py
-   ```
-
-2. **Courses Management & Multi-tenant Isolation Suite**:
-   ```powershell
-   python backend/test_courses.py
-   ```
-
-3. **Topics, Suggestions & Dashboard Metrics Suite**:
-   ```powershell
-   python backend/test_topics.py
-   ```
-
-4. **Input Validation Suite** (offline, never touches the database):
-   ```powershell
-   python backend/test_validation.py
-   ```
-
-5. **Connection Pool Suite** (offline):
-   ```powershell
-   python backend/test_pool.py
-   ```
