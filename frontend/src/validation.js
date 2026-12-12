@@ -112,6 +112,14 @@ export function validateCourseCode(raw) {
   return ok(value)
 }
 
+// The 6-digit code from a verification or reset email; spaces are ignored
+export function validateEmailCode(raw) {
+  const value = (raw || '').replace(/\s+/g, '')
+  if (!value) return fail('Enter the 6-digit code from the email.')
+  if (!/^[0-9]{6}$/.test(value)) return fail('The code must be exactly 6 digits.')
+  return ok(value)
+}
+
 // Optional exam date. `current` is the stored value: an exam that has already
 // passed can be kept when the course is edited, but not newly entered.
 export function validateExamDate(raw, current = null) {

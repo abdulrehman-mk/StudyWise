@@ -507,8 +507,27 @@ select.input {
   line-height: 22px;
 }
 
-.auth-sub.spaced {
-  margin: 0 0 16px;
+.auth-email {
+  color: var(--text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+/* One field for the whole code keeps paste and SMS/email autofill working */
+.code-input {
+  height: 52px;
+  font-family: var(--font-mono);
+  font-size: 24px;
+  letter-spacing: 0.5em;
+  /* letter-spacing also trails the last digit; matching indent re-centres the code */
+  padding-left: calc(12px + 0.5em);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.code-input::placeholder {
+  color: var(--text-3);
+  opacity: 0.5;
 }
 
 .auth-switch {
@@ -519,13 +538,6 @@ select.input {
 
 .auth-foot {
   font-size: 12px;
-}
-
-.loading-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-2);
 }
 
 .auth-aside {

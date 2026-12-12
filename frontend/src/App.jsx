@@ -10,6 +10,7 @@ import {
   validateCourseCode,
   validateTopicName,
   validateExamDate,
+  validateEmailCode,
   validateLoginInput
 } from './validation'
 import {
@@ -100,14 +101,19 @@ function App() {
   const [forgotEmail, setForgotEmail] = useState('')
   const [forgotSubmitting, setForgotSubmitting] = useState(false)
   const [forgotError, setForgotError] = useState('')
-  const [forgotSuccess, setForgotSuccess] = useState('')
+
+  // Emailed 6-digit code step, shared by sign-up and password reset
+  const [codeEmail, setCodeEmail] = useState('')
+  const [codeInput, setCodeInput] = useState('')
+  const [codeError, setCodeError] = useState('')
+  const [codeNotice, setCodeNotice] = useState('')
+  const [codeSubmitting, setCodeSubmitting] = useState(false)
+  const [resending, setResending] = useState(false)
+  const [resendAt, setResendAt] = useState(0)
+  const [now, setNow] = useState(() => Date.now())
 
   // Reset Password State
   const [resetToken, setResetToken] = useState('')
-  const [resetVerifying, setResetVerifying] = useState(false)
-  const [resetTokenValid, setResetTokenValid] = useState(false)
-  const [resetTokenError, setResetTokenError] = useState('')
-  const [resetMaskedEmail, setResetMaskedEmail] = useState('')
   const [resetPassword, setResetPassword] = useState('')
   const [resetConfirmPassword, setResetConfirmPassword] = useState('')
   const [showResetPassword, setShowResetPassword] = useState(false)
@@ -269,45 +275,9 @@ function App() {
     }
   }
 
-  // Verify reset token with backend API
-  const verifyToken = async (tokenToVerify) => {
-    setResetVerifying(true)
-    setResetTokenError('')
-    setResetFormError('')
-    try {
-      const res = await fetch(`${BACKEND_URL}/api/auth/verify-reset-token?token=${encodeURIComponent(tokenToVerify)}`)
-      const data = await res.json()
-      if (res.ok && data.valid) {
-        setResetTokenValid(true)
-        setResetMaskedEmail(data.maskedEmail || '')
-      } else {
-        setResetTokenValid(false)
-        setResetTokenError(data.error || 'This password reset link is invalid or has expired.')
-      }
-    } catch {
-      setResetTokenValid(false)
-      setResetTokenError('Unable to connect to the server to verify reset token.')
-    } finally {
-      setResetVerifying(false)
-    }
-  }
-
-  // Verify existing session or reset token on initial load
+  // Restore an existing session on first load
   useEffect(() => {
     const initApp = async () => {
-      // 1. Check URL query parameters for password reset token
-      const params = new URLSearchParams(window.location.search)
-      const tokenFromUrl = params.get('reset_token') || params.get('token')
-
-      if (tokenFromUrl) {
-        setResetToken(tokenFromUrl)
-        setView('reset-password')
-        setAuthLoading(false)
-        verifyToken(tokenFromUrl)
-        return
-      }
-
-      // 2. Otherwise verify existing authenticated session
       const token = localStorage.getItem('studywise_token')
       if (!token) {
         setAuthLoading(false)
@@ -349,6 +319,29 @@ function App() {
       fetchCourseSuggestions(currentUser.academicProgram)
     }
   }, [currentUser, view])
+
+  // Tick once a second while the resend button is on cooldown
+  useEffect(() => {
+    if (resendAt <= now) return
+    const timer = setTimeout(() => setNow(Date.now()), 1000)
+    return () => clearTimeout(timer)
+  }, [resendAt, now])
+
+  const scheduleResend = (seconds) => {
+    const start = Date.now()
+    setNow(start)
+    setResendAt(start + (seconds || 60) * 1000)
+  }
+
+  // Move to the code step after a code was emailed
+  const startCodeStep = (email, nextView, data) => {
+    setCodeEmail(email)
+    setCodeInput('')
+    setCodeError('')
+    setCodeNotice('')
+    scheduleResend(data.resendAfterSeconds)
+    setView(nextView)
+  }
 
   // Handle Student Registration
   const handleRegister = async (e) => {
@@ -409,16 +402,8 @@ function App() {
       if (!response.ok) {
         setRegError(data.error || 'Registration failed. Please check your inputs.')
       } else {
-        setLoginEmail(emailResult.value)
-        setLoginPassword('')
-        setLoginError('')
-        setLoginSuccessMessage('Account created. Sign in with your new password.')
-        setRegFullName('')
-        setRegEmail('')
-        setRegPassword('')
-        setRegConfirmPassword('')
-        setRegCustomProgram('')
-        setView('login')
+        // The account is created once the emailed code is confirmed
+        startCodeStep(emailResult.value, 'verify-email', data)
       }
     } catch {
       setRegError('Unable to connect to the backend server. Please check if Flask is running.')
@@ -497,11 +482,86 @@ function App() {
     setView('login')
   }
 
+  // Confirm the emailed code: creates the account, or unlocks choosing a new password
+  const handleVerifyCode = async (e) => {
+    e.preventDefault()
+    const isSignup = view === 'verify-email'
+    const codeResult = validateEmailCode(codeInput)
+    if (codeResult.error) {
+      setCodeError(codeResult.error)
+      return
+    }
+    setCodeError('')
+    setCodeNotice('')
+    setCodeSubmitting(true)
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/auth/${isSignup ? 'register/verify' : 'verify-reset-code'}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: codeEmail, code: codeResult.value })
+      })
+      const data = await response.json()
+      if (!response.ok) {
+        setCodeError(data.error || 'That code could not be checked. Please try again.')
+        setCodeInput('')
+      } else if (isSignup) {
+        setRegFullName('')
+        setRegEmail('')
+        setRegPassword('')
+        setRegConfirmPassword('')
+        setRegCustomProgram('')
+        setLoginEmail(codeEmail)
+        setLoginPassword('')
+        setLoginError('')
+        setLoginSuccessMessage(data.message)
+        setView('login')
+      } else {
+        setResetToken(data.resetToken)
+        setResetPassword('')
+        setResetConfirmPassword('')
+        setResetFormError('')
+        setView('reset-password')
+      }
+    } catch {
+      setCodeError('Unable to connect to the server. Please try again.')
+    } finally {
+      setCodeSubmitting(false)
+    }
+  }
+
+  const handleResendCode = async () => {
+    const isSignup = view === 'verify-email'
+    setCodeError('')
+    setCodeNotice('')
+    setResending(true)
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/auth/${isSignup ? 'register/resend' : 'forgot-password'}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: codeEmail })
+      })
+      const data = await response.json()
+      if (response.status === 429) {
+        setCodeError(data.error)
+        scheduleResend(data.retryAfterSeconds)
+      } else if (!response.ok) {
+        setCodeError(data.error || 'A new code could not be sent. Please try again.')
+      } else {
+        setCodeInput('')
+        setCodeNotice('A new code is on its way. Earlier codes no longer work.')
+        scheduleResend(data.resendAfterSeconds)
+      }
+    } catch {
+      setCodeError('Unable to connect to the server. Please try again.')
+    } finally {
+      setResending(false)
+    }
+  }
+
   // Handle Forgot Password Request
   const handleForgotPassword = async (e) => {
     e.preventDefault()
     setForgotError('')
-    setForgotSuccess('')
 
     const forgotResult = validateEmail(forgotEmail)
     if (forgotResult.error) {
@@ -525,7 +585,7 @@ function App() {
       if (!response.ok) {
         setForgotError(data.error || 'Failed to submit password reset request.')
       } else {
-        setForgotSuccess(data.message || 'If an account is registered with this email, a password reset link has been sent. Please check your inbox.')
+        startCodeStep(trimmedEmail, 'reset-code', data)
       }
     } catch {
       setForgotError('Unable to connect to the backend server. Please verify the backend is running.')
@@ -539,7 +599,7 @@ function App() {
     e.preventDefault()
     setResetFormError('')
 
-    const resetResult = validateNewPassword(resetPassword, resetConfirmPassword)
+    const resetResult = validateNewPassword(resetPassword, resetConfirmPassword, { email: codeEmail })
     if (resetResult.error) {
       setResetFormError(resetResult.error)
       return
@@ -564,9 +624,7 @@ function App() {
       if (!response.ok) {
         setResetFormError(data.error || 'Failed to reset password.')
       } else {
-        // Clean URL query parameters
-        window.history.replaceState({}, document.title, window.location.pathname)
-        setLoginEmail('')
+        setLoginEmail(codeEmail)
         setLoginPassword('')
         setLoginError('')
         setLoginSuccessMessage('Password updated. Sign in with your new password.')
@@ -1807,7 +1865,9 @@ function App() {
     setRegError('')
     setLoginError('')
     setForgotError('')
-    setForgotSuccess('')
+    setCodeError('')
+    setCodeNotice('')
+    setResetFormError('')
     setView(nextView)
   }
 
@@ -1857,7 +1917,7 @@ function App() {
             })}
             <PasswordChecklist id="regPasswordRules" password={regPassword} confirm={regConfirmPassword} email={regEmail} fullName={regFullName} />
             <button type="submit" className="btn btn-primary btn-block" disabled={regSubmitting}>
-              {regSubmitting ? <><Spinner /> Creating account</> : 'Create account'}
+              {regSubmitting ? <><Spinner /> Sending code</> : 'Create account'}
             </button>
           </form>
           <p className="auth-switch">
@@ -1872,9 +1932,8 @@ function App() {
         <>
           <div className="auth-head">
             <h1 className="auth-title">Reset your password</h1>
-            <p className="auth-sub">Enter the email you registered with and we will send you a reset link. It expires after 15 minutes.</p>
+            <p className="auth-sub">Enter the email you registered with and we will send you a 6-digit code.</p>
           </div>
-          {forgotSuccess && <Notice type="success">{forgotSuccess}</Notice>}
           {forgotError && <Notice>{forgotError}</Notice>}
           <form onSubmit={handleForgotPassword} className="form" noValidate>
             <div className="field">
@@ -1882,11 +1941,66 @@ function App() {
               <input id="forgotEmail" maxLength={LIMITS.emailMax} autoComplete="email" inputMode="email" type="email" className="input" placeholder="you@university.edu" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} required autoFocus />
             </div>
             <button type="submit" className="btn btn-primary btn-block" disabled={forgotSubmitting}>
-              {forgotSubmitting ? <><Spinner /> Sending link</> : 'Send reset link'}
+              {forgotSubmitting ? <><Spinner /> Sending code</> : 'Send code'}
             </button>
           </form>
           <p className="auth-switch">
             <button type="button" className="link" onClick={() => switchTo('login')}>Back to sign in</button>
+          </p>
+        </>
+      )
+    }
+
+    if (view === 'verify-email' || view === 'reset-code') {
+      const isSignup = view === 'verify-email'
+      const resendIn = Math.max(0, Math.ceil((resendAt - now) / 1000))
+      return (
+        <>
+          <div className="auth-head">
+            <h1 className="auth-title">{isSignup ? 'Verify your email' : 'Enter your reset code'}</h1>
+            <p className="auth-sub">
+              {isSignup ? 'We sent a 6-digit code to ' : 'If an account uses '}
+              <span className="auth-email">{codeEmail}</span>
+              {isSignup ? '. ' : ', we sent it a 6-digit code. '}
+              It expires in 10 minutes.
+            </p>
+          </div>
+          {codeNotice && <Notice type="success">{codeNotice}</Notice>}
+          {codeError && <Notice>{codeError}</Notice>}
+          <form onSubmit={handleVerifyCode} className="form" noValidate>
+            <div className="field">
+              <label htmlFor="emailCode">{isSignup ? 'Verification code' : 'Reset code'}</label>
+              <input
+                id="emailCode"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                className="input code-input"
+                placeholder="000000"
+                value={codeInput}
+                onChange={(e) => setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                aria-describedby="codeHint"
+                autoFocus
+                required
+              />
+              <p id="codeHint" className="hint">No email after a minute? Check your spam folder.</p>
+            </div>
+            <button type="submit" className="btn btn-primary btn-block" disabled={codeSubmitting || codeInput.length !== 6}>
+              {codeSubmitting ? <><Spinner /> Checking code</> : isSignup ? 'Verify and create account' : 'Continue'}
+            </button>
+          </form>
+          <p className="auth-switch">
+            {resendIn > 0 ? (
+              <span className="num">Resend code in {resendIn}s</span>
+            ) : (
+              <button type="button" className="link" onClick={handleResendCode} disabled={resending}>
+                {resending ? 'Sending' : 'Resend code'}
+              </button>
+            )}
+            <span className="muted" aria-hidden="true"> · </span>
+            <button type="button" className="link" onClick={() => switchTo(isSignup ? 'register' : 'forgot-password')}>
+              Use a different email
+            </button>
           </p>
         </>
       )
@@ -1897,47 +2011,30 @@ function App() {
         <>
           <div className="auth-head">
             <h1 className="auth-title">Choose a new password</h1>
-            {resetMaskedEmail && resetTokenValid && <p className="auth-sub">For <span className="mono">{resetMaskedEmail}</span></p>}
+            <p className="auth-sub">For <span className="auth-email">{codeEmail}</span>. Every device signed in to this account will be signed out.</p>
           </div>
-          {resetVerifying ? (
-            <div className="loading-line"><Spinner /> Checking your reset link</div>
-          ) : !resetTokenValid ? (
-            <>
-              <Notice>{resetTokenError || 'This password reset link is invalid or has expired.'}</Notice>
-              <p className="auth-sub spaced">Reset links work once and expire after 15 minutes.</p>
-              <button type="button" className="btn btn-primary btn-block" onClick={() => { setForgotEmail(''); switchTo('forgot-password') }}>
-                Request a new link
-              </button>
-              <p className="auth-switch">
-                <button type="button" className="link" onClick={() => switchTo('login')}>Back to sign in</button>
-              </p>
-            </>
-          ) : (
-            <>
-              {resetFormError && <Notice>{resetFormError}</Notice>}
-              <form onSubmit={handleResetPasswordSubmit} className="form" noValidate>
-                {passwordField({
-                  id: 'resetPassword', label: 'New password', value: resetPassword,
-                  onChange: (e) => setResetPassword(e.target.value),
-                  show: showResetPassword, onToggleShow: () => setShowResetPassword(!showResetPassword),
-                  placeholder: 'Create a password', autoComplete: 'new-password', describedBy: 'resetPasswordRules', autoFocus: true,
-                })}
-                {passwordField({
-                  id: 'resetConfirmPassword', label: 'Confirm new password', value: resetConfirmPassword,
-                  onChange: (e) => setResetConfirmPassword(e.target.value),
-                  show: showResetConfirmPassword, onToggleShow: () => setShowResetConfirmPassword(!showResetConfirmPassword),
-                  placeholder: 'Repeat the password', autoComplete: 'new-password',
-                })}
-                <PasswordChecklist id="resetPasswordRules" password={resetPassword} confirm={resetConfirmPassword} />
-                <button type="submit" className="btn btn-primary btn-block" disabled={resetSubmitting}>
-                  {resetSubmitting ? <><Spinner /> Updating password</> : 'Update password'}
-                </button>
-              </form>
-              <p className="auth-switch">
-                <button type="button" className="link" onClick={() => switchTo('login')}>Back to sign in</button>
-              </p>
-            </>
-          )}
+          {resetFormError && <Notice>{resetFormError}</Notice>}
+          <form onSubmit={handleResetPasswordSubmit} className="form" noValidate>
+            {passwordField({
+              id: 'resetPassword', label: 'New password', value: resetPassword,
+              onChange: (e) => setResetPassword(e.target.value),
+              show: showResetPassword, onToggleShow: () => setShowResetPassword(!showResetPassword),
+              placeholder: 'Create a password', autoComplete: 'new-password', describedBy: 'resetPasswordRules', autoFocus: true,
+            })}
+            {passwordField({
+              id: 'resetConfirmPassword', label: 'Confirm new password', value: resetConfirmPassword,
+              onChange: (e) => setResetConfirmPassword(e.target.value),
+              show: showResetConfirmPassword, onToggleShow: () => setShowResetConfirmPassword(!showResetConfirmPassword),
+              placeholder: 'Repeat the password', autoComplete: 'new-password',
+            })}
+            <PasswordChecklist id="resetPasswordRules" password={resetPassword} confirm={resetConfirmPassword} email={codeEmail} />
+            <button type="submit" className="btn btn-primary btn-block" disabled={resetSubmitting}>
+              {resetSubmitting ? <><Spinner /> Updating password</> : 'Update password'}
+            </button>
+          </form>
+          <p className="auth-switch">
+            <button type="button" className="link" onClick={() => switchTo('forgot-password')}>Start again</button>
+          </p>
         </>
       )
     }

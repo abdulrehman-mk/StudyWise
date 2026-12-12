@@ -2,6 +2,7 @@ import os
 import sys
 from pathlib import Path
 import secrets
+import threading
 from datetime import datetime, timezone, timedelta
 from flask import Flask, request, jsonify
 from flask_cors import CORS
@@ -17,7 +18,6 @@ from db import (
     init_db,
     test_db_connection,
     find_student_by_email,
-    create_student,
     create_session,
     get_student_by_token,
     delete_session,
@@ -34,15 +34,20 @@ from db import (
     update_topic,
     delete_topic,
     hash_token,
-    record_and_check_reset_rate_limit,
-    create_password_reset_token,
+    record_and_check_rate_limit,
+    issue_email_code,
+    discard_email_code,
+    complete_signup,
+    start_password_reset,
     get_valid_reset_token,
+    EMAIL_CODE_TTL,
+    EMAIL_CODE_RESEND_SECONDS,
     complete_password_reset
 )
 
 from email_service import (
     is_smtp_configured,
-    send_password_reset_email
+    send_code_email
 )
 
 from validators import (
@@ -59,6 +64,7 @@ from validators import (
     validate_exam_date,
     validate_readiness,
     validate_reset_token,
+    validate_email_code,
     require_string,
     is_valid_session_token,
     is_valid_db_id,
@@ -85,6 +91,12 @@ app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 # Only trust X-Forwarded-For when explicitly running behind a reverse proxy;
 # otherwise any client could spoof it to bypass the IP rate limit.
 TRUST_PROXY = os.getenv("TRUST_PROXY", "false").strip().lower() in ("1", "true", "yes")
+
+# Hourly limits on emailed codes: (per email address, per IP address)
+SIGNUP_CODE_LIMITS = (5, 10)
+RESET_CODE_LIMITS = (3, 5)
+CODE_VALID_MINUTES = int(EMAIL_CODE_TTL.total_seconds() // 60)
+RESET_TOKEN_TTL = timedelta(minutes=15)
 
 # Pre-computed hash used to equalise login timing for unknown emails,
 # so response time does not reveal whether an account exists.
@@ -202,6 +214,27 @@ def serialize_course(c, topics=()):
         "topics": [serialize_topic(t) for t in topics],
     }
 
+def email_unavailable():
+    return jsonify({"error": "Email delivery is not configured on this server, so codes cannot be sent."}), 503
+
+def too_many_requests(message, retry_after_seconds):
+    return jsonify({"error": message, "retryAfterSeconds": retry_after_seconds}), 429
+
+def code_sent_response(message, status=200):
+    return jsonify({
+        "success": True,
+        "message": message,
+        "codeExpiresInMinutes": CODE_VALID_MINUTES,
+        "resendAfterSeconds": EMAIL_CODE_RESEND_SECONDS,
+    }), status
+
+def send_signup_code(email, full_name, code):
+    """Email a sign-up code; on failure forget it so the student can retry at once."""
+    sent, _ = send_code_email(email, full_name, code, "signup", CODE_VALID_MINUTES)
+    if not sent:
+        discard_email_code("signup", email)
+    return sent
+
 # Helper to extract and validate the authenticated student from Bearer token
 def get_current_student():
     auth_header = request.headers.get("Authorization", "")
@@ -271,26 +304,102 @@ def register():
     if msg:
         return bad_request(msg)
 
-    # 2. Check for duplicate email
+    if not is_smtp_configured():
+        return email_unavailable()
+
     try:
-        existing = find_student_by_email(email)
-        if existing:
+        # 2. Reject emails that already have an account
+        if find_student_by_email(email):
             return jsonify({"error": "An account with this email address already exists. Please log in."}), 409
 
-        # 3. Securely hash password using Werkzeug's modern scrypt algorithm
-        password_hash = generate_password_hash(password)
-
-        # 4. Save new student in database
-        student = create_student(
-            full_name=full_name,
-            email=email,
-            password_hash=password_hash,
-            academic_program=academic_program
+        allowed, retry_minutes, rate_msg = record_and_check_rate_limit(
+            "signup", email, get_client_ip(), *SIGNUP_CODE_LIMITS
         )
+        if not allowed:
+            return too_many_requests(rate_msg, retry_minutes * 60)
 
+        # 3. The account is created only after the emailed code is confirmed,
+        #    so keep the details (with the password already hashed) until then
+        code, _, wait = issue_email_code("signup", email, payload={
+            "full_name": full_name,
+            "academic_program": academic_program,
+            "password_hash": generate_password_hash(password),
+        })
+        if code is None:
+            return too_many_requests(f"Please wait {wait} seconds before requesting another code.", wait)
+
+        if not send_signup_code(email, full_name, code):
+            return jsonify({"error": "We could not send the verification email. Please try again."}), 502
+
+        return code_sent_response(f"We sent a 6-digit code to {email}.", 202)
+
+    except Exception as e:
+        # Avoid leaking internal stack trace or DB credentials
+        print(f"Error during registration: {e}")
+        return jsonify({"error": "A server error occurred during registration. Please try again later."}), 500
+
+@app.route("/api/auth/register/resend", methods=["POST"])
+def resend_signup_code():
+    """Send a fresh code for a pending sign-up."""
+    data, err = get_json_body()
+    if err:
+        return err
+    fields, err = read_fields(data, [("email", "Email address", True)])
+    if err:
+        return err
+    email, msg = validate_email(fields["email"])
+    if msg:
+        return bad_request(msg)
+    if not is_smtp_configured():
+        return email_unavailable()
+
+    try:
+        allowed, retry_minutes, rate_msg = record_and_check_rate_limit(
+            "signup", email, get_client_ip(), *SIGNUP_CODE_LIMITS
+        )
+        if not allowed:
+            return too_many_requests(rate_msg, retry_minutes * 60)
+
+        code, pending, wait = issue_email_code("signup", email, resend=True)
+        if code is None and wait == 0:
+            return jsonify({"error": "No sign-up is waiting for this email. Please start again."}), 404
+        if code is None:
+            return too_many_requests(f"Please wait {wait} seconds before requesting another code.", wait)
+
+        if not send_signup_code(email, pending["full_name"], code):
+            return jsonify({"error": "We could not send the verification email. Please try again."}), 502
+
+        return code_sent_response(f"We sent a new code to {email}.")
+    except Exception as e:
+        print(f"Error resending sign-up code: {e}")
+        return jsonify({"error": "A server error occurred. Please try again later."}), 500
+
+@app.route("/api/auth/register/verify", methods=["POST"])
+def verify_signup_code():
+    """Confirm the emailed code and create the account."""
+    data, err = get_json_body()
+    if err:
+        return err
+    fields, err = read_fields(data, [
+        ("email", "Email address", True),
+        ("code", "Verification code", True),
+    ])
+    if err:
+        return err
+    email, msg = validate_email(fields["email"])
+    if msg:
+        return bad_request(msg)
+    code, msg = validate_email_code(fields["code"])
+    if msg:
+        return bad_request(msg)
+
+    try:
+        student, problem, conflict = complete_signup(email, code)
+        if problem:
+            return jsonify({"error": problem}), 409 if conflict else 400
         return jsonify({
             "success": True,
-            "message": "Registration successful! You can now sign in with your credentials.",
+            "message": "Email verified. Sign in with your new password.",
             "student": {
                 "id": student["id"],
                 "fullName": student["full_name"],
@@ -298,11 +407,9 @@ def register():
                 "academicProgram": student["academic_program"]
             }
         }), 201
-
     except Exception as e:
-        # Avoid leaking internal stack trace or DB credentials
-        print(f"Error during registration: {e}")
-        return jsonify({"error": "A server error occurred during registration. Please try again later."}), 500
+        print(f"Error verifying sign-up code: {e}")
+        return jsonify({"error": "A server error occurred. Please try again later."}), 500
 
 @app.route("/api/auth/login", methods=["POST"])
 def login():
@@ -405,12 +512,10 @@ def logout():
 @app.route("/api/auth/forgot-password", methods=["POST"])
 def forgot_password():
     """
-    Initiate a secure password reset flow:
-      1. Rate-limit by email (max 3/hr) and IP address (max 5/hr) via PostgreSQL.
-      2. Check SMTP server configuration.
-      3. If configured and student exists, generate random token, store SHA-256 hash
-         with exact 15-minute expiration, and deliver reset email.
-      4. Always return generic response to prevent account enumeration.
+    Email a 6-digit reset code when the address has an account. Also used to
+    resend. The response is the same whether or not the account exists, and
+    the email goes out in the background so response time does not tell
+    either.
     """
     data, err = get_json_body()
     if err:
@@ -418,102 +523,64 @@ def forgot_password():
     fields, err = read_fields(data, [("email", "Email address", True)])
     if err:
         return err
-
     email, msg = validate_email(fields["email"])
     if msg:
         return bad_request(msg)
-
-    client_ip = get_client_ip()
+    if not is_smtp_configured():
+        return email_unavailable()
 
     try:
-        # Check and persistently record rate limits
-        allowed, limit_type, retry_after, rate_msg = record_and_check_reset_rate_limit(email, client_ip)
+        allowed, retry_minutes, rate_msg = record_and_check_rate_limit(
+            "reset", email, get_client_ip(), *RESET_CODE_LIMITS
+        )
         if not allowed:
-            return jsonify({
-                "error": rate_msg,
-                "retryAfterMinutes": retry_after
-            }), 429
+            return too_many_requests(rate_msg, retry_minutes * 60)
 
-        # Verify SMTP server configuration
-        if not is_smtp_configured():
-            return jsonify({
-                "error": "Password reset email delivery is currently not configured on this server. Please contact support or the administrator."
-            }), 503
-
-        # Lookup student by email
         student = find_student_by_email(email)
         if student:
-            # Generate secure cryptographic random token
-            raw_token = secrets.token_urlsafe(32)
-            token_hash = hash_token(raw_token)
-            expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
+            code, _, _ = issue_email_code("reset", email)
+            if code:  # None while the previous code is under a minute old
+                threading.Thread(
+                    target=send_code_email,
+                    args=(email, student["full_name"], code, "reset", CODE_VALID_MINUTES),
+                    daemon=True,
+                ).start()
 
-            # Store only the SHA-256 hash in database
-            create_password_reset_token(student["id"], token_hash, expires_at)
-
-            # Attempt SMTP delivery
-            sent, send_err = send_password_reset_email(student["email"], student["full_name"], raw_token)
-            if not sent:
-                print(f"Failed to deliver reset email: {send_err}")
-                return jsonify({"error": "Failed to send password reset email. Please try again later."}), 500
-
-        # Uniform generic response whether account exists or not
-        return jsonify({
-            "success": True,
-            "message": "If an account is registered with this email, a password reset link has been sent. Please check your inbox and spam folder."
-        }), 200
-
+        return code_sent_response("If an account uses this email, we sent it a 6-digit code.")
     except Exception as e:
         print(f"Error during forgot password request: {e}")
         return jsonify({"error": "A server error occurred. Please try again later."}), 500
 
-@app.route("/api/auth/verify-reset-token", methods=["GET", "POST"])
-def verify_reset_token():
-    """
-    Verify whether a reset token is valid, unexpired (15 mins), and unused.
-    """
-    if request.method == "POST":
-        data, err = get_json_body()
-        if err:
-            return err
-        raw_token, msg = require_string(data, "token", "Token")
-        if msg:
-            return jsonify({"error": msg, "valid": False}), 400
-    else:
-        raw_token = request.args.get("token", "")
-
-    token, msg = validate_reset_token(raw_token)
+@app.route("/api/auth/verify-reset-code", methods=["POST"])
+def verify_reset_code():
+    """Exchange a correct reset code for a single-use, 15-minute reset token."""
+    data, err = get_json_body()
+    if err:
+        return err
+    fields, err = read_fields(data, [
+        ("email", "Email address", True),
+        ("code", "Reset code", True),
+    ])
+    if err:
+        return err
+    email, msg = validate_email(fields["email"])
     if msg:
-        return jsonify({"error": msg, "valid": False}), 400
+        return bad_request(msg)
+    code, msg = validate_email_code(fields["code"])
+    if msg:
+        return bad_request(msg)
 
     try:
-        token_hash = hash_token(token)
-        token_record, error_msg = get_valid_reset_token(token_hash)
-
-        if error_msg:
-            return jsonify({"error": error_msg, "valid": False}), 400
-
-        # Mask email for privacy: e.g. "a***n@example.com"
-        raw_email = token_record["email"]
-        parts = raw_email.split("@")
-        if len(parts) == 2:
-            name_part, domain_part = parts
-            if len(name_part) > 2:
-                masked_email = f"{name_part[0]}***{name_part[-1]}@{domain_part}"
-            else:
-                masked_email = f"{name_part[0]}***@{domain_part}"
-        else:
-            masked_email = raw_email
-
-        return jsonify({
-            "success": True,
-            "valid": True,
-            "maskedEmail": masked_email
-        }), 200
-
+        raw_token = secrets.token_urlsafe(32)
+        problem = start_password_reset(
+            email, code, hash_token(raw_token), datetime.now(timezone.utc) + RESET_TOKEN_TTL
+        )
+        if problem:
+            return bad_request(problem)
+        return jsonify({"success": True, "resetToken": raw_token}), 200
     except Exception as e:
-        print(f"Error verifying reset token: {e}")
-        return jsonify({"error": "Failed to verify reset token.", "valid": False}), 500
+        print(f"Error verifying reset code: {e}")
+        return jsonify({"error": "A server error occurred. Please try again later."}), 500
 
 @app.route("/api/auth/reset-password", methods=["POST"])
 def reset_password():
@@ -540,14 +607,20 @@ def reset_password():
     if msg:
         return bad_request(msg)
 
-    password, msg = validate_new_password(
-        fields["password"], fields["confirmPassword"], label="New password"
-    )
-    if msg:
-        return bad_request(msg)
-
     try:
         token_hash = hash_token(token)
+        record, msg = get_valid_reset_token(token_hash)
+        if msg:
+            return bad_request(msg)
+
+        # Same rules as sign-up, including not containing the name or email
+        password, msg = validate_new_password(
+            fields["password"], fields["confirmPassword"],
+            email=record["email"], full_name=record["full_name"], label="New password"
+        )
+        if msg:
+            return bad_request(msg)
+
         new_password_hash = generate_password_hash(password)
 
         success, msg = complete_password_reset(token_hash, new_password_hash)

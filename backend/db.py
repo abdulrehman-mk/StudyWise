@@ -9,13 +9,21 @@ import atexit
 import threading
 import psycopg2
 import psycopg2.extensions
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import RealDictCursor, Json
 from psycopg2.pool import ThreadedConnectionPool, PoolError
 from dotenv import load_dotenv
+from werkzeug.security import generate_password_hash, check_password_hash
 
 # Load environment variables from .env located in the backend directory
 env_path = Path(__file__).resolve().parent / ".env"
 load_dotenv(dotenv_path=env_path)
+
+# One-time email codes (sign-up verification and password reset)
+EMAIL_CODE_TTL = timedelta(minutes=10)
+EMAIL_CODE_MAX_ATTEMPTS = 5
+EMAIL_CODE_RESEND_SECONDS = 60
+CODE_PROBLEM_EXPIRED = "This code is invalid or has expired. Request a new one."
+CODE_PROBLEM_LOCKED = "Too many incorrect attempts. Request a new code."
 
 def get_database_url():
     """Retrieve the PostgreSQL connection string from the environment."""
@@ -266,9 +274,20 @@ def init_db():
                 ON password_reset_tokens(student_id);
             """)
 
-            # 6. Password reset rate limits table (persistent rolling window for email & IP)
+            # 6. Rate limits for emailed codes (rolling window per email and per IP).
+            #    Earlier versions only limited password resets under another name.
             cursor.execute("""
-                CREATE TABLE IF NOT EXISTS password_reset_rate_limits (
+                DO $$
+                BEGIN
+                    IF to_regclass('password_reset_rate_limits') IS NOT NULL
+                       AND to_regclass('auth_rate_limits') IS NULL THEN
+                        ALTER TABLE password_reset_rate_limits RENAME TO auth_rate_limits;
+                        ALTER INDEX IF EXISTS idx_pw_reset_rate_limits_lookup RENAME TO idx_auth_rate_limits_lookup;
+                    END IF;
+                END $$;
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS auth_rate_limits (
                     id SERIAL PRIMARY KEY,
                     identifier_type VARCHAR(10) NOT NULL,
                     identifier_hash VARCHAR(64) NOT NULL,
@@ -276,11 +295,27 @@ def init_db():
                 );
             """)
             cursor.execute("""
-                CREATE INDEX IF NOT EXISTS idx_pw_reset_rate_limits_lookup 
-                ON password_reset_rate_limits(identifier_type, identifier_hash, requested_at);
+                CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_lookup
+                ON auth_rate_limits(identifier_type, identifier_hash, requested_at);
             """)
 
-            # 7. Upgrades for databases created before a column existed (no-ops otherwise)
+            # 7. One-time email codes. Only a scrypt hash of the code is stored;
+            #    a pending sign-up keeps its details in payload until verified.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS email_codes (
+                    id SERIAL PRIMARY KEY,
+                    purpose VARCHAR(10) NOT NULL CHECK (purpose IN ('signup', 'reset')),
+                    email VARCHAR(255) NOT NULL,
+                    code_hash VARCHAR(255) NOT NULL,
+                    payload JSONB,
+                    attempts SMALLINT NOT NULL DEFAULT 0,
+                    sent_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+                    UNIQUE (purpose, email)
+                );
+            """)
+
+            # 8. Upgrades for databases created before a column existed (no-ops otherwise)
             cursor.execute("ALTER TABLE courses ADD COLUMN IF NOT EXISTS exam_date DATE;")
             cursor.execute("""
                 ALTER TABLE topics ADD COLUMN IF NOT EXISTS importance VARCHAR(10)
@@ -357,28 +392,6 @@ def find_student_by_id(student_id):
                 (student_id,)
             )
             return cur.fetchone()
-    finally:
-        conn.close()
-
-def create_student(full_name, email, password_hash, academic_program):
-    """Insert a new student into the database using parameterized query."""
-    conn = get_db_connection()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO students (full_name, email, password_hash, academic_program)
-                VALUES (%s, %s, %s, %s)
-                RETURNING id, full_name, email, academic_program, created_at;
-                """,
-                (full_name.strip(), email.strip().lower(), password_hash, academic_program.strip())
-            )
-            student = cur.fetchone()
-        conn.commit()
-        return student
-    except Exception:
-        conn.rollback()
-        raise
     finally:
         conn.close()
 
@@ -825,111 +838,215 @@ def hash_identifier(value: str) -> str:
     """Compute SHA-256 hex digest of a normalized identifier (email or IP)."""
     return hashlib.sha256(value.strip().lower().encode("utf-8")).hexdigest()
 
-def record_and_check_reset_rate_limit(email: str, ip_address: str):
+def record_and_check_rate_limit(action: str, email: str, ip_address: str, email_limit: int, ip_limit: int):
     """
-    Persistent, concurrency-safe rolling 1-hour rate limiter for password reset requests.
-    Enforces:
-      - Email: max 3 requests per 1-hour rolling window (4th blocked)
-      - IP: max 5 requests per 1-hour rolling window (6th blocked)
-    Returns:
-      (allowed: bool, limit_type: str | None, retry_after_minutes: int, message: str)
+    Persistent, concurrency-safe rolling one-hour limit for an emailed-code action
+    ("signup" or "reset"), counted separately per email address and per IP.
+    Records the request when it is allowed.
+    Returns (allowed: bool, retry_after_minutes: int, message: str).
     """
-    email_hash = hash_identifier(email)
-    ip_hash = hash_identifier(ip_address)
+    email_hash = hash_identifier(f"{action}:{email}")
+    ip_hash = hash_identifier(f"{action}:{ip_address}")
+    checks = (("email", email_hash, email_limit, "this email address"),
+              ("ip", ip_hash, ip_limit, "your network"))
 
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            # Advisory transaction locks to serialize concurrent requests for the same email or IP
-            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s));", (f"rl_em_{email_hash[:30]}",))
-            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s));", (f"rl_ip_{ip_hash[:30]}",))
+            # Serialize concurrent requests for the same email or IP
+            for kind, digest, _, _ in checks:
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s));", (f"rl_{kind}_{digest[:30]}",))
 
-            # Prune records older than 24 hours to keep the rate limit table lean
-            cur.execute("DELETE FROM password_reset_rate_limits WHERE requested_at < NOW() - INTERVAL '24 hours';")
+            # Keep the table small: nothing older than a day is ever needed
+            cur.execute("DELETE FROM auth_rate_limits WHERE requested_at < NOW() - INTERVAL '24 hours';")
 
             now_utc = datetime.now(timezone.utc)
+            for kind, digest, limit, label in checks:
+                cur.execute(
+                    """
+                    SELECT COUNT(*) AS count, MIN(requested_at) AS oldest
+                    FROM auth_rate_limits
+                    WHERE identifier_type = %s AND identifier_hash = %s
+                      AND requested_at >= NOW() - INTERVAL '1 hour';
+                    """,
+                    (kind, digest)
+                )
+                row = cur.fetchone()
+                if row["count"] >= limit:
+                    remaining = 3600 - (now_utc - row["oldest"]).total_seconds()
+                    retry_after = max(1, math.ceil(remaining / 60))
+                    conn.rollback()
+                    return False, retry_after, f"Too many requests from {label}. Try again in {retry_after} minute(s)."
 
-            # 1. Check Email-based rate limit: max 3 requests in rolling 1 hour
             cur.execute(
                 """
-                SELECT COUNT(*), MIN(requested_at)
-                FROM password_reset_rate_limits
-                WHERE identifier_type = 'email'
-                  AND identifier_hash = %s
-                  AND requested_at >= NOW() - INTERVAL '1 hour';
-                """,
-                (email_hash,)
-            )
-            row_email = cur.fetchone()
-            email_count = row_email["count"]
-            oldest_email_req = row_email["min"]
-
-            if email_count >= 3:
-                if oldest_email_req:
-                    elapsed = (now_utc - oldest_email_req).total_seconds()
-                    remaining_sec = max(0, 3600 - elapsed)
-                    retry_after = max(1, math.ceil(remaining_sec / 60))
-                else:
-                    retry_after = 60
-                return False, "email", retry_after, f"Too many password reset requests for this email. Please try again in {retry_after} minute(s)."
-
-            # 2. Check IP-based rate limit: max 5 requests in rolling 1 hour
-            cur.execute(
-                """
-                SELECT COUNT(*), MIN(requested_at)
-                FROM password_reset_rate_limits
-                WHERE identifier_type = 'ip'
-                  AND identifier_hash = %s
-                  AND requested_at >= NOW() - INTERVAL '1 hour';
-                """,
-                (ip_hash,)
-            )
-            row_ip = cur.fetchone()
-            ip_count = row_ip["count"]
-            oldest_ip_req = row_ip["min"]
-
-            if ip_count >= 5:
-                if oldest_ip_req:
-                    elapsed = (now_utc - oldest_ip_req).total_seconds()
-                    remaining_sec = max(0, 3600 - elapsed)
-                    retry_after = max(1, math.ceil(remaining_sec / 60))
-                else:
-                    retry_after = 60
-                return False, "ip", retry_after, f"Too many password reset requests from your IP address. Please try again in {retry_after} minute(s)."
-
-            # 3. Within limits: persist the requests for both email and IP
-            cur.execute(
-                """
-                INSERT INTO password_reset_rate_limits (identifier_type, identifier_hash, requested_at)
-                VALUES ('email', %s, NOW()), ('ip', %s, NOW());
+                INSERT INTO auth_rate_limits (identifier_type, identifier_hash)
+                VALUES ('email', %s), ('ip', %s);
                 """,
                 (email_hash, ip_hash)
             )
-
         conn.commit()
-        return True, None, 0, "OK"
+        return True, 0, "OK"
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
 
-def create_password_reset_token(student_id: int, token_hash: str, expires_at: datetime):
-    """Store a SHA-256 hashed password reset token with exact expiration in PostgreSQL."""
+# --- One-time email codes ---
+
+def issue_email_code(purpose: str, email: str, payload: dict = None, resend: bool = False):
+    """
+    Create or replace the code for (purpose, email) and return it in plain text
+    so it can be emailed; only its hash is stored.
+
+    ``payload`` holds a pending sign-up's details. A resend keeps the stored
+    payload and needs a pending request to exist.
+    Returns (code, payload, wait_seconds). ``code`` is None when the previous
+    code was sent less than EMAIL_CODE_RESEND_SECONDS ago (``wait_seconds`` > 0)
+    or when a resend finds nothing pending (``wait_seconds`` == 0).
+    """
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
+            cur.execute("DELETE FROM email_codes WHERE expires_at < NOW() - INTERVAL '1 day';")
+            cur.execute(
+                "SELECT payload, sent_at FROM email_codes WHERE purpose = %s AND email = %s FOR UPDATE;",
+                (purpose, email)
+            )
+            existing = cur.fetchone()
+            if resend and existing is None:
+                conn.commit()
+                return None, None, 0
+            if existing:
+                waited = (datetime.now(timezone.utc) - existing["sent_at"]).total_seconds()
+                if waited < EMAIL_CODE_RESEND_SECONDS:
+                    conn.commit()
+                    return None, existing["payload"], math.ceil(EMAIL_CODE_RESEND_SECONDS - waited)
+
+            code = f"{secrets.randbelow(10 ** 6):06d}"
             cur.execute(
                 """
-                INSERT INTO password_reset_tokens (student_id, token_hash, expires_at)
-                VALUES (%s, %s, %s)
-                RETURNING id, student_id, token_hash, expires_at, used, created_at;
+                INSERT INTO email_codes (purpose, email, code_hash, payload, expires_at)
+                VALUES (%s, %s, %s, %s, NOW() + %s)
+                ON CONFLICT (purpose, email) DO UPDATE
+                SET code_hash = EXCLUDED.code_hash,
+                    payload = COALESCE(EXCLUDED.payload, email_codes.payload),
+                    attempts = 0,
+                    sent_at = NOW(),
+                    expires_at = EXCLUDED.expires_at
+                RETURNING payload;
                 """,
-                (student_id, token_hash, expires_at)
+                (purpose, email, generate_password_hash(code), Json(payload) if payload else None, EMAIL_CODE_TTL)
             )
-            token_record = cur.fetchone()
+            stored_payload = cur.fetchone()["payload"]
         conn.commit()
-        return token_record
+        return code, stored_payload, 0
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+def discard_email_code(purpose: str, email: str):
+    """Forget a code that could not be delivered, so the student can retry at once."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM email_codes WHERE purpose = %s AND email = %s;", (purpose, email))
+        conn.commit()
+    finally:
+        conn.close()
+
+def _take_email_code(cur, purpose, email, code):
+    """
+    Check a submitted code inside the caller's transaction, locking its row.
+    Returns (row, problem). On success the row is deleted, so a code works once.
+    A wrong guess is counted; the caller must commit for the count to stick.
+    """
+    cur.execute(
+        """
+        SELECT id, code_hash, payload, attempts, expires_at
+        FROM email_codes WHERE purpose = %s AND email = %s FOR UPDATE;
+        """,
+        (purpose, email)
+    )
+    row = cur.fetchone()
+    if row is None or row["expires_at"] <= datetime.now(timezone.utc):
+        return None, CODE_PROBLEM_EXPIRED
+    if row["attempts"] >= EMAIL_CODE_MAX_ATTEMPTS:
+        return None, CODE_PROBLEM_LOCKED
+    if not check_password_hash(row["code_hash"], code):
+        cur.execute("UPDATE email_codes SET attempts = attempts + 1 WHERE id = %s;", (row["id"],))
+        left = EMAIL_CODE_MAX_ATTEMPTS - row["attempts"] - 1
+        if left == 0:
+            return None, CODE_PROBLEM_LOCKED
+        return None, f"Incorrect code. {left} attempt{'s' if left > 1 else ''} left."
+    cur.execute("DELETE FROM email_codes WHERE id = %s;", (row["id"],))
+    return row, None
+
+def complete_signup(email: str, code: str):
+    """
+    Verify a sign-up code and create the account in one transaction.
+    Returns (student, problem, conflict): ``conflict`` is True when the email
+    was registered by someone else while the code was pending.
+    """
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            pending, problem = _take_email_code(cur, "signup", email, code)
+            if problem:
+                conn.commit()  # keep the attempt count
+                return None, problem, False
+
+            cur.execute("SELECT 1 FROM students WHERE email = %s;", (email,))
+            if cur.fetchone():
+                conn.commit()  # the pending sign-up is void either way
+                return None, "An account with this email address already exists. Please sign in.", True
+
+            details = pending["payload"]
+            cur.execute(
+                """
+                INSERT INTO students (full_name, email, password_hash, academic_program)
+                VALUES (%s, %s, %s, %s)
+                RETURNING id, full_name, email, academic_program, created_at;
+                """,
+                (details["full_name"], email, details["password_hash"], details["academic_program"])
+            )
+            student = cur.fetchone()
+        conn.commit()
+        return student, None, False
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+def start_password_reset(email: str, code: str, token_hash: str, expires_at: datetime):
+    """
+    Exchange a correct reset code for a single-use reset token (stored hashed).
+    Returns ``problem``: None on success, otherwise a message for the student.
+    """
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            _, problem = _take_email_code(cur, "reset", email, code)
+            if problem:
+                conn.commit()  # keep the attempt count
+                return problem
+
+            cur.execute("SELECT id FROM students WHERE email = %s;", (email,))
+            student = cur.fetchone()
+            if student is None:  # account deleted while the code was pending
+                conn.commit()
+                return CODE_PROBLEM_EXPIRED
+
+            cur.execute(
+                "INSERT INTO password_reset_tokens (student_id, token_hash, expires_at) VALUES (%s, %s, %s);",
+                (student["id"], token_hash, expires_at)
+            )
+        conn.commit()
+        return None
     except Exception:
         conn.rollback()
         raise

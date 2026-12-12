@@ -62,6 +62,8 @@ SESSION_TOKEN_REGEX = re.compile(r"^[0-9a-f]{64}$")
 # Reset tokens are secrets.token_urlsafe(32) -> 43 URL-safe base64 chars
 RESET_TOKEN_REGEX = re.compile(r"^[A-Za-z0-9_\-]{32,128}$")
 ISO_DATE_REGEX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# ASCII digits only: Python's \d would also accept digits from other scripts
+EMAIL_CODE_REGEX = re.compile(r"^[0-9]{6}$")
 # Characters never allowed in free-text fields (HTML/script injection markers)
 FORBIDDEN_TEXT_CHARS = re.compile(r"[<>{}\\`$]")
 
@@ -282,7 +284,17 @@ def validate_reset_token(value):
         return None, "Password reset token is required."
     value = str(value).strip()
     if not RESET_TOKEN_REGEX.match(value):
-        return None, "This password reset link is invalid or has expired."
+        return None, "This password reset session is invalid or has expired."
+    return value, None
+
+
+def validate_email_code(value):
+    """The 6-digit code sent by email. Spaces are ignored so "123 456" also works."""
+    if not isinstance(value, str) or not value.strip():
+        return None, "Enter the 6-digit code from the email."
+    value = re.sub(r"\s+", "", value)
+    if not EMAIL_CODE_REGEX.fullmatch(value):
+        return None, "The code must be exactly 6 digits."
     return value, None
 
 
