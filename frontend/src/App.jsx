@@ -9,6 +9,7 @@ import {
   validateCourseName,
   validateCourseCode,
   validateTopicName,
+  validateExamDate,
   validateLoginInput
 } from './validation'
 import {
@@ -23,6 +24,7 @@ import {
   PasswordChecklist
 } from './ui'
 import { readinessCounts } from './readiness'
+import { addDaysIso, daysUntil, describeCountdown, formatIsoDate, todayIso } from './dates'
 
 const BACKEND_URL = 'http://localhost:5000'
 
@@ -43,8 +45,8 @@ const ACADEMIC_PROGRAMS = [
   'Other'
 ]
 
-// Topic Assessment Options
-const CONFIDENCE_OPTIONS = [
+// Confidence and importance share one Low / Medium / High scale
+const LEVEL_OPTIONS = [
   { label: 'Not set', value: '' },
   { label: 'Low', value: 'Low' },
   { label: 'Medium', value: 'Medium' },
@@ -123,6 +125,7 @@ function App() {
   const [editingCourse, setEditingCourse] = useState(null)
   const [courseFormName, setCourseFormName] = useState('')
   const [courseFormCode, setCourseFormCode] = useState('')
+  const [courseFormExamDate, setCourseFormExamDate] = useState('')
   const [courseFormError, setCourseFormError] = useState('')
   const [courseFormSubmitting, setCourseFormSubmitting] = useState(false)
   const [courseSuggestions, setCourseSuggestions] = useState([])
@@ -138,6 +141,7 @@ function App() {
   const [activeCourseForTopic, setActiveCourseForTopic] = useState(null)
   const [topicFormName, setTopicFormName] = useState('')
   const [topicFormConfidence, setTopicFormConfidence] = useState('')
+  const [topicFormImportance, setTopicFormImportance] = useState('')
   const [topicFormReadiness, setTopicFormReadiness] = useState('Not Yet Assessed')
   const [topicFormError, setTopicFormError] = useState('')
   const [topicFormSubmitting, setTopicFormSubmitting] = useState(false)
@@ -220,7 +224,7 @@ function App() {
         const data = await res.json()
         setCourseSuggestions(data.suggestions || [])
       }
-    } catch (err) {
+    } catch {
       setCourseSuggestions([])
     }
   }
@@ -233,7 +237,7 @@ function App() {
         const data = await res.json()
         setTopicSuggestions(data.suggestions || [])
       }
-    } catch (err) {
+    } catch {
       setTopicSuggestions([])
     }
   }
@@ -253,7 +257,7 @@ function App() {
         setResetTokenValid(false)
         setResetTokenError(data.error || 'This password reset link is invalid or has expired.')
       }
-    } catch (err) {
+    } catch {
       setResetTokenValid(false)
       setResetTokenError('Unable to connect to the server to verify reset token.')
     } finally {
@@ -299,7 +303,7 @@ function App() {
           setCurrentUser(null)
           setView('login')
         }
-      } catch (err) {
+      } catch {
         localStorage.removeItem('studywise_token')
         setCurrentUser(null)
         setView('login')
@@ -389,7 +393,7 @@ function App() {
         setRegCustomProgram('')
         setView('login')
       }
-    } catch (err) {
+    } catch {
       setRegError('Unable to connect to the backend server. Please check if Flask is running.')
     } finally {
       setRegSubmitting(false)
@@ -433,7 +437,7 @@ function App() {
         setLoginPassword('')
         setView('home')
       }
-    } catch (err) {
+    } catch {
       setLoginError('Unable to reach the authentication service. Is the backend running?')
     } finally {
       setLoginSubmitting(false)
@@ -451,7 +455,7 @@ function App() {
             'Authorization': `Bearer ${token}`
           }
         })
-      } catch (err) {
+      } catch {
         // Cleanup continues
       }
     }
@@ -496,7 +500,7 @@ function App() {
       } else {
         setForgotSuccess(data.message || 'If an account is registered with this email, a password reset link has been sent. Please check your inbox.')
       }
-    } catch (err) {
+    } catch {
       setForgotError('Unable to connect to the backend server. Please verify the backend is running.')
     } finally {
       setForgotSubmitting(false)
@@ -544,7 +548,7 @@ function App() {
         setResetConfirmPassword('')
         setResetToken('')
       }
-    } catch (err) {
+    } catch {
       setResetFormError('Network error while resetting password. Please try again.')
     } finally {
       setResetSubmitting(false)
@@ -556,6 +560,7 @@ function App() {
     setEditingCourse(null)
     setCourseFormName('')
     setCourseFormCode('')
+    setCourseFormExamDate('')
     setCourseFormError('')
     if (currentUser?.academicProgram) {
       fetchCourseSuggestions(currentUser.academicProgram)
@@ -567,6 +572,7 @@ function App() {
     setEditingCourse(course)
     setCourseFormName(course.courseName)
     setCourseFormCode(course.courseCode || '')
+    setCourseFormExamDate(course.examDate || '')
     setCourseFormError('')
     setCourseModalOpen(true)
   }
@@ -591,6 +597,11 @@ function App() {
       setCourseFormError(courseCodeResult.error)
       return
     }
+    const examDateResult = validateExamDate(courseFormExamDate, editingCourse?.examDate)
+    if (examDateResult.error) {
+      setCourseFormError(examDateResult.error)
+      return
+    }
     const trimmedName = courseNameResult.value
     const trimmedCode = courseCodeResult.value
 
@@ -612,7 +623,8 @@ function App() {
         },
         body: JSON.stringify({
           courseName: trimmedName,
-          courseCode: trimmedCode || null
+          courseCode: trimmedCode || null,
+          examDate: examDateResult.value
         })
       })
 
@@ -631,7 +643,7 @@ function App() {
         setCourseModalOpen(false)
         setTimeout(() => setAlertBanner(null), 4000)
       }
-    } catch (err) {
+    } catch {
       setCourseFormError('Network error while saving course. Please try again.')
     } finally {
       setCourseFormSubmitting(false)
@@ -664,7 +676,7 @@ function App() {
         setAlertBanner({ type: 'success', message: `Deleted ${courseToDelete.courseName}` })
         setTimeout(() => setAlertBanner(null), 4000)
       }
-    } catch (err) {
+    } catch {
       setAlertBanner({ type: 'error', message: 'Network error deleting course.' })
     } finally {
       setDeleteSubmitting(false)
@@ -679,6 +691,7 @@ function App() {
     setEditingTopic(null)
     setTopicFormName('')
     setTopicFormConfidence('')
+    setTopicFormImportance('')
     setTopicFormReadiness('Not Yet Assessed')
     setTopicFormError('')
     fetchTopicSuggestions(course.courseName)
@@ -690,6 +703,7 @@ function App() {
     setEditingTopic(topic)
     setTopicFormName(topic.topicName)
     setTopicFormConfidence(topic.confidence || '')
+    setTopicFormImportance(topic.importance || '')
     setTopicFormReadiness(topic.readinessStatus || 'Not Yet Assessed')
     setTopicFormError('')
     setTopicSuggestions([])
@@ -735,6 +749,7 @@ function App() {
         body: JSON.stringify({
           topicName: trimmedTopic,
           confidence: topicFormConfidence || null,
+          importance: topicFormImportance || null,
           readinessStatus: topicFormReadiness
         })
       })
@@ -770,7 +785,7 @@ function App() {
         setTopicModalOpen(false)
         setTimeout(() => setAlertBanner(null), 4000)
       }
-    } catch (err) {
+    } catch {
       setTopicFormError('Network error while saving topic. Please try again.')
     } finally {
       setTopicFormSubmitting(false)
@@ -808,7 +823,7 @@ function App() {
         setAlertBanner({ type: 'success', message: `Deleted ${topicToDelete.topicName}` })
         setTimeout(() => setAlertBanner(null), 4000)
       }
-    } catch (err) {
+    } catch {
       setAlertBanner({ type: 'error', message: 'Network error deleting topic.' })
     } finally {
       setDeleteTopicSubmitting(false)
@@ -823,7 +838,7 @@ function App() {
       const res = await fetch(`${BACKEND_URL}/api/health`)
       const data = await res.json()
       setHealthStatus(data)
-    } catch (err) {
+    } catch {
       setHealthStatus({ error: 'Backend unreachable.' })
     }
   }
@@ -833,7 +848,7 @@ function App() {
       const res = await fetch(`${BACKEND_URL}/api/db-check`)
       const data = await res.json()
       setDbStatus(data)
-    } catch (err) {
+    } catch {
       setDbStatus({ error: 'Database check failed.' })
     }
   }
@@ -841,8 +856,23 @@ function App() {
   // ---------------------------------------------------------------------------
   // Presentation helpers
   // ---------------------------------------------------------------------------
-  const formatDate = (iso) =>
-    iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : ''
+  // A passed exam date stays selectable while editing that course, as the backend allows
+  const storedExamDate = editingCourse?.examDate
+  const examDateMin = storedExamDate && storedExamDate < todayIso() ? storedExamDate : todayIso()
+
+  const describeExam = (iso) =>
+    iso ? `Exam ${formatIsoDate(iso)} · ${describeCountdown(daysUntil(iso)).toLowerCase()}` : 'No exam date'
+
+  const renderExamDate = (iso) => {
+    if (!iso) return <span className="muted">—</span>
+    const days = daysUntil(iso)
+    return (
+      <span className="exam-date">
+        {formatIsoDate(iso, { withYear: false })}
+        <span className={days < 0 ? 'muted small' : days <= 14 ? 'exam-soon small' : 'muted small'}>{describeCountdown(days)}</span>
+      </span>
+    )
+  }
 
   const needsAttention = (t) =>
     t.confidence === 'Low' || t.readinessStatus === 'Needs Practice' || t.readinessStatus === 'Needs Revision'
@@ -887,11 +917,12 @@ function App() {
   // ---------------------------------------------------------------------------
   const renderCourseTable = (list) => (
     <div className="table-wrap">
-      <table className="table">
+      <table className="table table-4">
         <thead>
           <tr>
             <th>Course</th>
             <th className="col-code">Code</th>
+            <th className="col-exam">Exam</th>
             <th className="col-num">Topics</th>
             <th className="col-bar">Readiness</th>
             <th className="col-go" aria-label="Open" />
@@ -913,6 +944,7 @@ function App() {
             >
               <td className="cell-strong">{course.courseName}</td>
               <td className="col-code mono muted">{course.courseCode || '—'}</td>
+              <td className="col-exam" data-label="Exam">{renderExamDate(course.examDate)}</td>
               <td className="col-num num">{(course.topics || []).length}</td>
               <td className="col-bar"><ReadinessBar topics={course.topics || []} /></td>
               <td className="col-go muted"><Icon name="chevronRight" /></td>
@@ -1084,7 +1116,7 @@ function App() {
         </button>
         <header className="page-head">
           <div>
-            <p className="eyebrow mono">{course.courseCode || 'No code'}{course.createdAt ? ` · Added ${formatDate(course.createdAt)}` : ''}</p>
+            <p className="eyebrow mono">{course.courseCode || 'No code'} · {describeExam(course.examDate)}</p>
             <h1 className="page-title">{course.courseName}</h1>
           </div>
           <div className="head-actions">
@@ -1136,6 +1168,7 @@ function App() {
                 <thead>
                   <tr>
                     <th>Topic</th>
+                    <th className="col-imp">Importance</th>
                     <th className="col-conf">Confidence</th>
                     <th className="col-ready">Readiness</th>
                     <th className="col-actions" aria-label="Actions" />
@@ -1145,6 +1178,9 @@ function App() {
                   {topics.map((topic) => (
                     <tr key={topic.id}>
                       <td className="cell-strong">{topic.topicName}</td>
+                      <td className="col-imp" data-label="Importance">
+                        {topic.importance || <span className="muted">Not set</span>}
+                      </td>
                       <td className="col-conf"><ConfidenceTicks level={topic.confidence} /></td>
                       <td className="col-ready"><Readiness status={topic.readinessStatus} /></td>
                       <td className="col-actions">{renderTopicActions(course, topic)}</td>
@@ -1336,19 +1372,34 @@ function App() {
                 required
               />
             </div>
-            <div className="field">
-              <label htmlFor="courseCode">Course code <span className="optional">Optional</span></label>
-              <input
-                id="courseCode"
-                maxLength={LIMITS.courseCodeMax}
-                autoComplete="off"
-                type="text"
-                className="input mono upper"
-                placeholder="CS201"
-                value={courseFormCode}
-                onChange={(e) => setCourseFormCode(e.target.value)}
-              />
-              <p className="hint">Letters and numbers, for example CS201 or MATH-101</p>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="courseCode">Course code <span className="optional">Optional</span></label>
+                <input
+                  id="courseCode"
+                  maxLength={LIMITS.courseCodeMax}
+                  autoComplete="off"
+                  type="text"
+                  className="input mono upper"
+                  placeholder="CS201"
+                  value={courseFormCode}
+                  onChange={(e) => setCourseFormCode(e.target.value)}
+                />
+                <p className="hint">For example CS201</p>
+              </div>
+              <div className="field">
+                <label htmlFor="examDate">Exam date <span className="optional">Optional</span></label>
+                <input
+                  id="examDate"
+                  type="date"
+                  className="input"
+                  min={examDateMin}
+                  max={addDaysIso(todayIso(), LIMITS.examDateMaxAheadDays)}
+                  value={courseFormExamDate}
+                  onChange={(e) => setCourseFormExamDate(e.target.value)}
+                />
+                <p className="hint">Topics are ranked by how soon it is</p>
+              </div>
             </div>
           </>
         ),
@@ -1407,21 +1458,29 @@ function App() {
             </div>
             <div className="field-row">
               <div className="field">
-                <label htmlFor="topicConfidence">Confidence</label>
-                <select id="topicConfidence" className="input" value={topicFormConfidence} onChange={(e) => setTopicFormConfidence(e.target.value)}>
-                  {CONFIDENCE_OPTIONS.map((opt) => (
+                <label htmlFor="topicImportance">Importance</label>
+                <select id="topicImportance" className="input" value={topicFormImportance} onChange={(e) => setTopicFormImportance(e.target.value)}>
+                  {LEVEL_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>{opt.label}</option>
                   ))}
                 </select>
               </div>
               <div className="field">
-                <label htmlFor="topicReadiness">Readiness</label>
-                <select id="topicReadiness" className="input" value={topicFormReadiness} onChange={(e) => setTopicFormReadiness(e.target.value)}>
-                  {READINESS_OPTIONS.map((opt) => (
+                <label htmlFor="topicConfidence">Confidence</label>
+                <select id="topicConfidence" className="input" value={topicFormConfidence} onChange={(e) => setTopicFormConfidence(e.target.value)}>
+                  {LEVEL_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>{opt.label}</option>
                   ))}
                 </select>
               </div>
+            </div>
+            <div className="field">
+              <label htmlFor="topicReadiness">Readiness</label>
+              <select id="topicReadiness" className="input" value={topicFormReadiness} onChange={(e) => setTopicFormReadiness(e.target.value)}>
+                {READINESS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
             </div>
           </>
         ),

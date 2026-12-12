@@ -1160,14 +1160,32 @@ select.input {
   font-weight: 500;
 }
 
-.col-code { width: 120px; font-size: 13px; }
+/* Names keep a readable width; narrow windows scroll the table instead */
+.table td.cell-strong {
+  min-width: 180px;
+}
+
+.col-code { width: 120px; font-size: 13px; white-space: nowrap; }
 .col-num { width: 80px; text-align: right !important; }
 .col-bar { width: 32%; min-width: 160px; }
 .col-go { width: 40px; }
-.col-conf { width: 140px; }
-.col-ready { width: 180px; }
+.col-exam { width: 160px; }
+.col-imp { width: 104px; }
+.col-conf { width: 120px; }
+.col-ready { width: 168px; }
 .col-course { width: 220px; }
 .col-actions { width: 88px; }
+
+.exam-date {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.exam-soon {
+  color: var(--accent-ink);
+}
 
 .row-actions {
   display: flex;
@@ -1530,8 +1548,28 @@ tr:hover .row-actions,
   }
 
   .table td.cell-strong {
+    min-width: 0;
     grid-column: 1 / -1;
     margin-bottom: 8px;
+  }
+
+  /* Tables with one extra data column */
+  .table-4 tbody tr {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+  }
+
+  /* Topic importance gets its own line under the name */
+  .table td.col-imp {
+    grid-column: 1 / -1;
+    margin-bottom: 8px;
+  }
+
+  /* Without column headers, short values need their label */
+  .table td[data-label]::before {
+    content: attr(data-label);
+    margin-right: 6px;
+    font-size: 12px;
+    color: var(--text-3);
   }
 
   .table td.col-code,

@@ -2,6 +2,8 @@
 // Mirrors backend/validators.py — keep both in sync when changing a rule.
 // The backend is the source of truth; these checks exist for fast feedback.
 
+import { daysUntil, parseIsoDate } from './dates'
+
 export const LIMITS = {
   nameMax: 100,
   emailMax: 254,
@@ -10,7 +12,8 @@ export const LIMITS = {
   programMax: 100,
   courseNameMax: 150,
   courseCodeMax: 20,
-  topicNameMax: 200
+  topicNameMax: 200,
+  examDateMaxAheadDays: 730
 }
 
 const EMAIL_REGEX =
@@ -106,6 +109,19 @@ export function validateCourseCode(raw) {
   if (value.length < 2 || value.length > LIMITS.courseCodeMax) return fail(`Course Code must be between 2 and ${LIMITS.courseCodeMax} characters.`)
   if (!COURSE_CODE_REGEX.test(value)) return fail('Course Code may only contain letters, numbers, single spaces or hyphens (e.g., CS201 or CS-201).')
   if (!/[A-Z]/.test(value) || !/\d/.test(value)) return fail('Course Code must contain both letters and numbers (e.g., CS201).')
+  return ok(value)
+}
+
+// Optional exam date. `current` is the stored value: an exam that has already
+// passed can be kept when the course is edited, but not newly entered.
+export function validateExamDate(raw, current = null) {
+  const value = (raw || '').trim()
+  if (!value) return ok(null)
+  if (!parseIsoDate(value)) return fail('Exam date is not a real calendar date.')
+  if (value === current) return ok(value)
+  const days = daysUntil(value)
+  if (days < 0) return fail('Exam date cannot be in the past.')
+  if (days > LIMITS.examDateMaxAheadDays) return fail('Exam date must be within the next two years.')
   return ok(value)
 }
 

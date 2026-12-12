@@ -14,6 +14,7 @@ keep both files in sync when changing a rule.
 import ipaddress
 import re
 import unicodedata
+from datetime import date, timedelta
 
 # ---------------------------------------------------------------------------
 # Limits (kept in line with the database column sizes in db.py)
@@ -27,9 +28,11 @@ COURSE_NAME_MIN, COURSE_NAME_MAX = 2, 150
 COURSE_CODE_MIN, COURSE_CODE_MAX = 2, 20
 TOPIC_NAME_MIN, TOPIC_NAME_MAX = 2, 200
 QUERY_PARAM_MAX = 150
+EXAM_DATE_MAX_AHEAD = timedelta(days=730)  # two years: rejects typos like 2207
 PG_INT_MAX = 2_147_483_647  # PostgreSQL SERIAL / INTEGER upper bound
 
-ALLOWED_CONFIDENCE = ("Low", "Medium", "High")
+# Confidence and importance share one three-level scale
+ALLOWED_LEVELS = ("Low", "Medium", "High")
 ALLOWED_READINESS = (
     "Not Yet Assessed",
     "Needs Practice",
@@ -58,6 +61,7 @@ COURSE_CODE_REGEX = re.compile(r"^[A-Z0-9]+(?:[ \-][A-Z0-9]+)*$")
 SESSION_TOKEN_REGEX = re.compile(r"^[0-9a-f]{64}$")
 # Reset tokens are secrets.token_urlsafe(32) -> 43 URL-safe base64 chars
 RESET_TOKEN_REGEX = re.compile(r"^[A-Za-z0-9_\-]{32,128}$")
+ISO_DATE_REGEX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # Characters never allowed in free-text fields (HTML/script injection markers)
 FORBIDDEN_TEXT_CHARS = re.compile(r"[<>{}\\`$]")
 
@@ -224,13 +228,45 @@ def validate_topic_name(value):
     return _free_text(value, "Topic Name", TOPIC_NAME_MIN, TOPIC_NAME_MAX)
 
 
-def validate_confidence(value):
-    """Optional enum: Low / Medium / High, or empty/null for 'not provided'."""
+def _optional_level(value, label):
+    """Optional Low / Medium / High; empty or null means 'not provided'."""
     if value is None or (isinstance(value, str) and not value.strip()):
         return None, None
-    if not isinstance(value, str) or value.strip() not in ALLOWED_CONFIDENCE:
-        return None, "Invalid confidence value. Allowed: Low, Medium, High, or null."
+    if not isinstance(value, str) or value.strip() not in ALLOWED_LEVELS:
+        return None, f"{label} must be Low, Medium or High."
     return value.strip(), None
+
+
+def validate_confidence(value):
+    return _optional_level(value, "Confidence")
+
+
+def validate_importance(value):
+    return _optional_level(value, "Importance")
+
+
+def validate_exam_date(value, current=None):
+    """
+    Optional ISO date (YYYY-MM-DD). A new date must be today or later and at
+    most two years ahead. ``current`` is the stored date: re-saving a course
+    whose exam has already passed must not fail just because time moved on.
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None, None
+    if not isinstance(value, str) or not ISO_DATE_REGEX.fullmatch(value.strip()):
+        return None, "Exam date must be in YYYY-MM-DD format."
+    try:
+        parsed = date.fromisoformat(value.strip())
+    except ValueError:
+        return None, "Exam date is not a real calendar date."
+    if parsed == current:
+        return parsed, None
+    today = date.today()
+    if parsed < today:
+        return None, "Exam date cannot be in the past."
+    if parsed > today + EXAM_DATE_MAX_AHEAD:
+        return None, "Exam date must be within the next two years."
+    return parsed, None
 
 
 def validate_readiness(value):

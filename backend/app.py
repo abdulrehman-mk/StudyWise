@@ -55,6 +55,8 @@ from validators import (
     validate_course_code,
     validate_topic_name,
     validate_confidence,
+    validate_importance,
+    validate_exam_date,
     validate_readiness,
     validate_reset_token,
     require_string,
@@ -172,6 +174,31 @@ def get_client_ip():
         if candidate:
             return candidate
     return clean_ip(request.remote_addr) or "127.0.0.1"
+
+def _iso(value):
+    return value.isoformat() if value else None
+
+def serialize_topic(t):
+    return {
+        "id": t["id"],
+        "courseId": t["course_id"],
+        "topicName": t["topic_name"],
+        "confidence": t["confidence"],
+        "importance": t["importance"],
+        "readinessStatus": t["readiness_status"],
+        "createdAt": _iso(t["created_at"]),
+    }
+
+def serialize_course(c, topics=()):
+    return {
+        "id": c["id"],
+        "studentId": c["student_id"],
+        "courseName": c["course_name"],
+        "courseCode": c["course_code"],
+        "examDate": _iso(c["exam_date"]),
+        "createdAt": _iso(c["created_at"]),
+        "topics": [serialize_topic(t) for t in topics],
+    }
 
 # Helper to extract and validate the authenticated student from Bearer token
 def get_current_student():
@@ -606,10 +633,10 @@ def list_courses():
         return jsonify({"error": "Authentication required. Please log in."}), 401
 
     try:
-        courses_with_topics = get_courses_with_topics(student["id"])
+        courses = get_courses_with_topics(student["id"])
         return jsonify({
             "success": True,
-            "courses": courses_with_topics
+            "courses": [serialize_course(c, c["topics"]) for c in courses]
         }), 200
     except Exception as e:
         print(f"Error fetching courses: {e}")
@@ -628,6 +655,7 @@ def add_course():
     fields, err = read_fields(data, [
         ("courseName", "Course Name", True),
         ("courseCode", "Course Code", False),
+        ("examDate", "Exam Date", False),
     ])
     if err:
         return err
@@ -636,6 +664,9 @@ def add_course():
     if msg:
         return bad_request(msg)
     course_code, msg = validate_course_code(fields["courseCode"])
+    if msg:
+        return bad_request(msg)
+    exam_date, msg = validate_exam_date(fields["examDate"])
     if msg:
         return bad_request(msg)
 
@@ -647,19 +678,13 @@ def add_course():
         course = create_course(
             student_id=student["id"],
             course_name=course_name,
-            course_code=course_code
+            course_code=course_code,
+            exam_date=exam_date
         )
         return jsonify({
             "success": True,
             "message": "Course created successfully.",
-            "course": {
-                "id": course["id"],
-                "studentId": course["student_id"],
-                "courseName": course["course_name"],
-                "courseCode": course["course_code"],
-                "createdAt": course["created_at"].isoformat() if course.get("created_at") else None,
-                "topics": []
-            }
+            "course": serialize_course(course)
         }), 201
     except Exception as e:
         print(f"Error creating course: {e}")
@@ -680,6 +705,7 @@ def edit_course(course_id):
     fields, err = read_fields(data, [
         ("courseName", "Course Name", True),
         ("courseCode", "Course Code", False),
+        ("examDate", "Exam Date", False),
     ])
     if err:
         return err
@@ -692,6 +718,15 @@ def edit_course(course_id):
         return bad_request(msg)
 
     try:
+        existing = get_course_by_id(course_id, student["id"])
+        if not existing:
+            return jsonify({"error": "Course not found or access denied."}), 404
+
+        # A passed exam date may be kept unchanged; a new one must be upcoming
+        exam_date, msg = validate_exam_date(fields["examDate"], current=existing["exam_date"])
+        if msg:
+            return bad_request(msg)
+
         # Prevent duplicate course names for the same student
         if course_exists_for_student(student["id"], course_name, exclude_id=course_id):
             return jsonify({"error": "You already have a course with this name."}), 400
@@ -700,34 +735,16 @@ def edit_course(course_id):
             course_id=course_id,
             student_id=student["id"],
             course_name=course_name,
-            course_code=course_code
+            course_code=course_code,
+            exam_date=exam_date
         )
         if not updated_course:
             return jsonify({"error": "Course not found or access denied."}), 404
 
-        topics = get_course_topics(course_id, student["id"]) or []
-
         return jsonify({
             "success": True,
             "message": "Course updated successfully.",
-            "course": {
-                "id": updated_course["id"],
-                "studentId": updated_course["student_id"],
-                "courseName": updated_course["course_name"],
-                "courseCode": updated_course["course_code"],
-                "createdAt": updated_course["created_at"].isoformat() if updated_course.get("created_at") else None,
-                "topics": [
-                    {
-                        "id": t["id"],
-                        "courseId": t["course_id"],
-                        "topicName": t["topic_name"],
-                        "confidence": t["confidence"],
-                        "readinessStatus": t["readiness_status"],
-                        "createdAt": t["created_at"].isoformat() if t.get("created_at") else None
-                    }
-                    for t in topics
-                ]
-            }
+            "course": serialize_course(updated_course)
         }), 200
     except Exception as e:
         print(f"Error updating course: {e}")
@@ -771,17 +788,7 @@ def list_topics(course_id):
         if topics is None:
             return jsonify({"error": "Course not found or access denied."}), 404
 
-        topics_list = [
-            {
-                "id": t["id"],
-                "courseId": t["course_id"],
-                "topicName": t["topic_name"],
-                "confidence": t["confidence"],
-                "readinessStatus": t["readiness_status"],
-                "createdAt": t["created_at"].isoformat() if t.get("created_at") else None
-            }
-            for t in topics
-        ]
+        topics_list = [serialize_topic(t) for t in topics]
         return jsonify({
             "success": True,
             "topics": topics_list
@@ -812,6 +819,9 @@ def add_topic(course_id):
     confidence, msg = validate_confidence(data.get("confidence"))
     if msg:
         return bad_request(msg)
+    importance, msg = validate_importance(data.get("importance"))
+    if msg:
+        return bad_request(msg)
     readiness_status, msg = validate_readiness(data.get("readinessStatus"))
     if msg:
         return bad_request(msg)
@@ -822,6 +832,7 @@ def add_topic(course_id):
             student_id=student["id"],
             topic_name=topic_name,
             confidence=confidence,
+            importance=importance,
             readiness_status=readiness_status
         )
         if error_msg:
@@ -831,14 +842,7 @@ def add_topic(course_id):
         return jsonify({
             "success": True,
             "message": "Topic added successfully.",
-            "topic": {
-                "id": topic["id"],
-                "courseId": topic["course_id"],
-                "topicName": topic["topic_name"],
-                "confidence": topic["confidence"],
-                "readinessStatus": topic["readiness_status"],
-                "createdAt": topic["created_at"].isoformat() if topic.get("created_at") else None
-            }
+            "topic": serialize_topic(topic)
         }), 201
     except Exception as e:
         print(f"Error adding topic: {e}")
@@ -866,6 +870,9 @@ def edit_topic(topic_id):
     confidence, msg = validate_confidence(data.get("confidence"))
     if msg:
         return bad_request(msg)
+    importance, msg = validate_importance(data.get("importance"))
+    if msg:
+        return bad_request(msg)
     readiness_status, msg = validate_readiness(data.get("readinessStatus"))
     if msg:
         return bad_request(msg)
@@ -876,6 +883,7 @@ def edit_topic(topic_id):
             student_id=student["id"],
             topic_name=topic_name,
             confidence=confidence,
+            importance=importance,
             readiness_status=readiness_status
         )
         if error_msg:
@@ -885,14 +893,7 @@ def edit_topic(topic_id):
         return jsonify({
             "success": True,
             "message": "Topic updated successfully.",
-            "topic": {
-                "id": topic["id"],
-                "courseId": topic["course_id"],
-                "topicName": topic["topic_name"],
-                "confidence": topic["confidence"],
-                "readinessStatus": topic["readiness_status"],
-                "createdAt": topic["created_at"].isoformat() if topic.get("created_at") else None
-            }
+            "topic": serialize_topic(topic)
         }), 200
     except Exception as e:
         print(f"Error updating topic: {e}")

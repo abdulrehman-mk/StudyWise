@@ -227,6 +227,7 @@ def init_db():
                     student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
                     course_name VARCHAR(150) NOT NULL,
                     course_code VARCHAR(50),
+                    exam_date DATE,
                     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
                 );
             """)
@@ -238,6 +239,7 @@ def init_db():
                     course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
                     topic_name VARCHAR(200) NOT NULL,
                     confidence VARCHAR(10) CHECK (confidence IS NULL OR confidence IN ('Low', 'Medium', 'High')),
+                    importance VARCHAR(10) CHECK (importance IS NULL OR importance IN ('Low', 'Medium', 'High')),
                     readiness_status VARCHAR(40) DEFAULT 'Not Yet Assessed',
                     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
                 );
@@ -276,6 +278,13 @@ def init_db():
             cursor.execute("""
                 CREATE INDEX IF NOT EXISTS idx_pw_reset_rate_limits_lookup 
                 ON password_reset_rate_limits(identifier_type, identifier_hash, requested_at);
+            """)
+
+            # 7. Upgrades for databases created before a column existed (no-ops otherwise)
+            cursor.execute("ALTER TABLE courses ADD COLUMN IF NOT EXISTS exam_date DATE;")
+            cursor.execute("""
+                ALTER TABLE topics ADD COLUMN IF NOT EXISTS importance VARCHAR(10)
+                CHECK (importance IS NULL OR importance IN ('Low', 'Medium', 'High'));
             """)
         conn.commit()
     except Exception as e:
@@ -442,7 +451,7 @@ def get_student_courses(student_id):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, student_id, course_name, course_code, created_at
+                SELECT id, student_id, course_name, course_code, exam_date, created_at
                 FROM courses
                 WHERE student_id = %s
                 ORDER BY id DESC;
@@ -460,7 +469,7 @@ def get_course_by_id(course_id, student_id):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, student_id, course_name, course_code, created_at
+                SELECT id, student_id, course_name, course_code, exam_date, created_at
                 FROM courses
                 WHERE id = %s AND student_id = %s;
                 """,
@@ -470,18 +479,18 @@ def get_course_by_id(course_id, student_id):
     finally:
         conn.close()
 
-def create_course(student_id, course_name, course_code=None):
+def create_course(student_id, course_name, course_code=None, exam_date=None):
     """Create a new course for a student using parameterized query."""
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO courses (student_id, course_name, course_code)
-                VALUES (%s, %s, %s)
-                RETURNING id, student_id, course_name, course_code, created_at;
+                INSERT INTO courses (student_id, course_name, course_code, exam_date)
+                VALUES (%s, %s, %s, %s)
+                RETURNING id, student_id, course_name, course_code, exam_date, created_at;
                 """,
-                (student_id, course_name.strip(), course_code.strip() if course_code else None)
+                (student_id, course_name, course_code, exam_date)
             )
             course = cur.fetchone()
         conn.commit()
@@ -492,7 +501,7 @@ def create_course(student_id, course_name, course_code=None):
     finally:
         conn.close()
 
-def update_course(course_id, student_id, course_name, course_code=None):
+def update_course(course_id, student_id, course_name, course_code=None, exam_date=None):
     """Update an existing course, ensuring it belongs to the student."""
     conn = get_db_connection()
     try:
@@ -500,11 +509,11 @@ def update_course(course_id, student_id, course_name, course_code=None):
             cur.execute(
                 """
                 UPDATE courses
-                SET course_name = %s, course_code = %s
+                SET course_name = %s, course_code = %s, exam_date = %s
                 WHERE id = %s AND student_id = %s
-                RETURNING id, student_id, course_name, course_code, created_at;
+                RETURNING id, student_id, course_name, course_code, exam_date, created_at;
                 """,
-                (course_name.strip(), course_code.strip() if course_code else None, course_id, student_id)
+                (course_name, course_code, exam_date, course_id, student_id)
             )
             course = cur.fetchone()
         conn.commit()
@@ -594,7 +603,7 @@ def get_course_topics(course_id, student_id):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT t.id, t.course_id, t.topic_name, t.confidence, t.readiness_status, t.created_at
+                SELECT t.id, t.course_id, t.topic_name, t.confidence, t.importance, t.readiness_status, t.created_at
                 FROM courses c
                 LEFT JOIN topics t ON t.course_id = c.id
                 WHERE c.id = %s AND c.student_id = %s
@@ -611,17 +620,17 @@ def get_course_topics(course_id, student_id):
 
 def get_courses_with_topics(student_id):
     """
-    Retrieve all courses for a student with their embedded topics for dashboard rendering.
-    Uses a single joined query (newest course first, topics in creation order).
+    All of a student's courses (newest first), each with a ``topics`` list in
+    creation order. One joined query instead of one query per course.
     """
     conn = get_db_connection(autocommit=True)
     try:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT c.id AS c_id, c.student_id AS c_student_id, c.course_name, c.course_code,
+                SELECT c.id AS c_id, c.student_id, c.course_name, c.course_code, c.exam_date,
                        c.created_at AS c_created_at,
-                       t.id AS t_id, t.course_id AS t_course_id, t.topic_name, t.confidence,
+                       t.id AS t_id, t.topic_name, t.confidence, t.importance,
                        t.readiness_status, t.created_at AS t_created_at
                 FROM courses c
                 LEFT JOIN topics t ON t.course_id = c.id
@@ -634,31 +643,30 @@ def get_courses_with_topics(student_id):
     finally:
         conn.close()
 
-    result = []
-    by_id = {}
+    courses = {}
     for r in rows:
-        course = by_id.get(r["c_id"])
+        course = courses.get(r["c_id"])
         if course is None:
-            course = {
+            course = courses[r["c_id"]] = {
                 "id": r["c_id"],
-                "studentId": r["c_student_id"],
-                "courseName": r["course_name"],
-                "courseCode": r["course_code"],
-                "createdAt": r["c_created_at"].isoformat() if r.get("c_created_at") else None,
-                "topics": []
+                "student_id": r["student_id"],
+                "course_name": r["course_name"],
+                "course_code": r["course_code"],
+                "exam_date": r["exam_date"],
+                "created_at": r["c_created_at"],
+                "topics": [],
             }
-            by_id[r["c_id"]] = course
-            result.append(course)
         if r["t_id"] is not None:
             course["topics"].append({
                 "id": r["t_id"],
-                "courseId": r["t_course_id"],
-                "topicName": r["topic_name"],
+                "course_id": r["c_id"],
+                "topic_name": r["topic_name"],
                 "confidence": r["confidence"],
-                "readinessStatus": r["readiness_status"],
-                "createdAt": r["t_created_at"].isoformat() if r.get("t_created_at") else None
+                "importance": r["importance"],
+                "readiness_status": r["readiness_status"],
+                "created_at": r["t_created_at"],
             })
-    return result
+    return list(courses.values())  # dicts keep insertion order, so newest first
 
 def topic_exists_for_course(course_id, topic_name, exclude_id=None):
     """Check if a topic with the same name already exists in the course (case-insensitive)."""
@@ -685,7 +693,7 @@ def topic_exists_for_course(course_id, topic_name, exclude_id=None):
     finally:
         conn.close()
 
-def create_topic(course_id, student_id, topic_name, confidence=None, readiness_status="Not Yet Assessed"):
+def create_topic(course_id, student_id, topic_name, confidence=None, importance=None, readiness_status="Not Yet Assessed"):
     """
     Create a new topic for a course after verifying the course belongs to the student.
     Returns (topic_dict, error_message).
@@ -712,22 +720,22 @@ def create_topic(course_id, student_id, topic_name, confidence=None, readiness_s
             # 3. Insert topic
             cur.execute(
                 """
-                INSERT INTO topics (course_id, topic_name, confidence, readiness_status)
-                VALUES (%s, %s, %s, %s)
-                RETURNING id, course_id, topic_name, confidence, readiness_status, created_at;
+                INSERT INTO topics (course_id, topic_name, confidence, importance, readiness_status)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id, course_id, topic_name, confidence, importance, readiness_status, created_at;
                 """,
-                (course_id, topic_name.strip(), confidence, readiness_status)
+                (course_id, topic_name, confidence, importance, readiness_status)
             )
             topic = cur.fetchone()
         conn.commit()
         return topic, None
-    except Exception as e:
+    except Exception:
         conn.rollback()
-        raise e
+        raise
     finally:
         conn.close()
 
-def update_topic(topic_id, student_id, topic_name, confidence=None, readiness_status="Not Yet Assessed"):
+def update_topic(topic_id, student_id, topic_name, confidence=None, importance=None, readiness_status="Not Yet Assessed"):
     """
     Update an existing topic after verifying ownership through its course.
     Returns (updated_topic_dict, error_message).
@@ -766,18 +774,18 @@ def update_topic(topic_id, student_id, topic_name, confidence=None, readiness_st
             cur.execute(
                 """
                 UPDATE topics
-                SET topic_name = %s, confidence = %s, readiness_status = %s
+                SET topic_name = %s, confidence = %s, importance = %s, readiness_status = %s
                 WHERE id = %s
-                RETURNING id, course_id, topic_name, confidence, readiness_status, created_at;
+                RETURNING id, course_id, topic_name, confidence, importance, readiness_status, created_at;
                 """,
-                (topic_name.strip(), confidence, readiness_status, topic_id)
+                (topic_name, confidence, importance, readiness_status, topic_id)
             )
             topic = cur.fetchone()
         conn.commit()
         return topic, None
-    except Exception as e:
+    except Exception:
         conn.rollback()
-        raise e
+        raise
     finally:
         conn.close()
 
