@@ -66,6 +66,8 @@ from validators import (
     clean_ip,
 )
 
+from priority import rank_topics
+
 from catalog import (
     COMMON_PROGRAMS,
     get_suggested_courses_for_program,
@@ -771,6 +773,36 @@ def remove_course(course_id):
     except Exception as e:
         print(f"Error deleting course: {e}")
         return jsonify({"error": "Failed to delete course."}), 500
+
+# --- Study Prioritization ---
+
+@app.route("/api/priorities", methods=["GET"])
+def list_priorities():
+    """Every topic of the student with its High / Medium / Low priority and reasons, highest first."""
+    student, _ = get_current_student()
+    if not student:
+        return jsonify({"error": "Authentication required. Please log in."}), 401
+
+    try:
+        ranked = rank_topics(get_courses_with_topics(student["id"]))
+        return jsonify({
+            "success": True,
+            "topics": [
+                {
+                    **serialize_topic(item["topic"]),
+                    "courseName": item["course"]["course_name"],
+                    "courseCode": item["course"]["course_code"],
+                    "examDate": _iso(item["course"]["exam_date"]),
+                    "priority": item["priority"]["level"],
+                    "priorityScore": item["priority"]["score"],
+                    "priorityReasons": item["priority"]["reasons"],
+                }
+                for item in ranked
+            ]
+        }), 200
+    except Exception as e:
+        print(f"Error calculating priorities: {e}")
+        return jsonify({"error": "Failed to calculate priorities."}), 500
 
 # --- Phase 4 Topics Endpoints ---
 

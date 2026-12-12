@@ -19,6 +19,7 @@ import {
   Readiness,
   ConfidenceTicks,
   ReadinessBar,
+  PriorityBadge,
   Notice,
   Spinner,
   PasswordChecklist
@@ -147,6 +148,11 @@ function App() {
   const [topicFormSubmitting, setTopicFormSubmitting] = useState(false)
   const [topicSuggestions, setTopicSuggestions] = useState([])
 
+  // Server-ranked topics: null until the first response arrives
+  const [priorities, setPriorities] = useState(null)
+  const [prioritiesFailed, setPrioritiesFailed] = useState(false)
+  const [priorityCourseFilter, setPriorityCourseFilter] = useState('all')
+
   const [deleteTopicModalOpen, setDeleteTopicModalOpen] = useState(false)
   const [topicToDelete, setTopicToDelete] = useState(null)
   const [deleteTopicSubmitting, setDeleteTopicSubmitting] = useState(false)
@@ -215,6 +221,27 @@ function App() {
       setCoursesLoading(false)
     }
   }
+
+  // Priorities are recalculated by the server on every change to courses or topics (FR-41)
+  useEffect(() => {
+    const token = localStorage.getItem('studywise_token')
+    if (!currentUser || !token) return
+    const controller = new AbortController()
+    fetch(`${BACKEND_URL}/api/priorities`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal
+    })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((data) => {
+        setPriorities(data.topics || [])
+        setPrioritiesFailed(false)
+      })
+      .catch((err) => {
+        if (err.name !== 'AbortError') setPrioritiesFailed(true)
+      })
+    // A newer change supersedes an in-flight request
+    return () => controller.abort()
+  }, [courses, currentUser])
 
   // Fetch Program-based Course Suggestions
   const fetchCourseSuggestions = async (program) => {
@@ -880,6 +907,7 @@ function App() {
   const allTopics = courses.flatMap((c) => (c.topics || []).map((t) => ({ ...t, course: c })))
   const attentionTopics = allTopics.filter(needsAttention)
   const activeCourse = courses.find((c) => c.id === activeCourseId) || null
+  const highPriorityCount = (priorities || []).filter((t) => t.priority === 'High').length
 
   const initials = (name) =>
     (name || '')
@@ -1241,6 +1269,96 @@ function App() {
     </>
   )
 
+  const renderPriorities = () => {
+    const filterId = Number(priorityCourseFilter)
+    const list = (priorities || []).filter((t) => priorityCourseFilter === 'all' || t.courseId === filterId)
+    const counts = ['High', 'Medium', 'Low'].map((level) => [level, list.filter((t) => t.priority === level).length])
+
+    let body
+    if (prioritiesFailed && !priorities) {
+      body = <Notice>Priorities could not be calculated. Check the System status page and try again.</Notice>
+    } else if (!priorities) {
+      body = <div className="panel loading-panel"><Spinner /> Ranking your topics</div>
+    } else if (list.length === 0) {
+      body = (
+        <div className="empty">
+          <h3>No topics to rank yet</h3>
+          <p>Add topics to your courses, then set exam dates, importance and readiness to rank them.</p>
+          <button type="button" className="btn btn-primary" onClick={() => go('courses')}>Go to courses</button>
+        </div>
+      )
+    } else {
+      body = (
+        <>
+          <ul className="inline-legend priority-summary">
+            {counts.map(([level, count]) => (
+              <li key={level}>{level} <span className="num muted">{count}</span></li>
+            ))}
+          </ul>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Topic</th>
+                  <th className="col-priority">Priority</th>
+                  <th className="col-course">Course</th>
+                  <th>Why</th>
+                  <th className="col-actions" aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((t) => {
+                  const course = courses.find((c) => c.id === t.courseId)
+                  const topic = course?.topics.find((x) => x.id === t.id)
+                  return (
+                    <tr key={t.id}>
+                      <td className="cell-strong">{t.topicName}</td>
+                      <td className="col-priority"><PriorityBadge level={t.priority} score={t.priorityScore} /></td>
+                      <td className="col-course">
+                        <button type="button" className="link link-quiet" onClick={() => openCourse(t.courseId)}>
+                          {t.courseName}
+                        </button>
+                      </td>
+                      <td className="col-why">{t.priorityReasons.join(' · ')}</td>
+                      <td className="col-actions">{course && topic && renderTopicActions(course, topic)}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )
+    }
+
+    return (
+      <>
+        <header className="page-head">
+          <div>
+            <p className="eyebrow">Ranked by exam date, importance, readiness and confidence</p>
+            <h1 className="page-title">Priorities</h1>
+          </div>
+          {courses.length > 1 && (
+            <div className="head-actions">
+              <select
+                aria-label="Filter by course"
+                className="input select-compact"
+                value={priorityCourseFilter}
+                onChange={(e) => setPriorityCourseFilter(e.target.value)}
+              >
+                <option value="all">All courses</option>
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>{c.courseName}</option>
+                ))}
+              </select>
+            </div>
+          )}
+        </header>
+        {body}
+      </>
+    )
+  }
+
   const renderSystem = () => (
     <>
       <header className="page-head">
@@ -1546,6 +1664,7 @@ function App() {
   if (view === 'home' && currentUser) {
     const navItems = [
       { id: 'overview', label: 'Overview', icon: 'overview' },
+      { id: 'priorities', label: 'Priorities', icon: 'listOrdered', count: highPriorityCount },
       { id: 'courses', label: 'Courses', icon: 'book', count: totalCoursesCount },
       { id: 'attention', label: 'Needs attention', icon: 'flag', count: topicsNeedingAttention },
       { id: 'system', label: 'System status', icon: 'activity' },
@@ -1636,6 +1755,7 @@ function App() {
             {currentPage === 'overview' && renderOverview()}
             {currentPage === 'courses' && renderCourses()}
             {currentPage === 'course' && renderCourseDetail()}
+            {currentPage === 'priorities' && renderPriorities()}
             {currentPage === 'attention' && renderAttention()}
             {currentPage === 'system' && renderSystem()}
           </main>

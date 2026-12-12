@@ -8,6 +8,7 @@ const ICONS = {
   book: <><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" /></>,
   flag: <><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" /><line x1="4" x2="4" y1="22" y2="15" /></>,
   activity: <><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></>,
+  listOrdered: <><path d="M10 12h11" /><path d="M10 18h11" /><path d="M10 6h11" /><path d="M4 10h2" /><path d="M4 6h1v4" /><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1" /></>,
   plus: <><path d="M5 12h14" /><path d="M12 5v14" /></>,
   pencil: <><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /><path d="m15 5 4 4" /></>,
   trash: <><path d="M3 6h18" /><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /></>,
@@ -93,6 +94,16 @@ export function ConfidenceTicks({ level }) {
         ))}
       </span>
       <span className="confidence-label">{level || 'Not set'}</span>
+    </span>
+  )
+}
+
+// Study priority with its score out of 100, so the ranking can be checked
+export function PriorityBadge({ level, score }) {
+  return (
+    <span className="priority" title={`Priority score ${score} of 100`}>
+      <span className={`priority-level priority-${level.toLowerCase()}`}>{level}</span>
+      <span className="num muted small">{score}</span>
     </span>
   )
 }

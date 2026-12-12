@@ -27,6 +27,22 @@ University Final Year Project (FYP) prototype built with React (Vite), Python Fl
 
 ---
 
+## Study Prioritization
+Every topic gets a score from 0 to 100 and a High, Medium or Low priority, with one to three reasons such as "Exam in 5 days" or "Marked Needs Revision". The rules live in `backend/priority.py`, and the weights and thresholds sit in one configuration block at the top of that file.
+
+| Factor | Weight | Value (1 = study sooner) |
+|---|---|---|
+| Exam urgency | 0.40 | 1.0 on exam day, falling to 0 at 60 days away |
+| Importance | 0.25 | High 1.0, Medium 0.6, Low 0.2 |
+| Readiness | 0.20 | Needs Practice 1.0, Needs Revision 0.9, Improving 0.5, Performing Well 0 |
+| Confidence | 0.15 | Low 1.0, Medium 0.5, High 0 |
+
+- **Score** = weighted average of the known factors x 100. **High** is 65 or more, **Medium** is 40 to 64, **Low** is below 40.
+- **Unknown factors are left out**, and the remaining weights are rescaled. A topic without an exam date, or not yet assessed, is still ranked; it is labelled "No exam date entered" or "Assessment recommended", and an unassessed topic is never counted as weak.
+- **Priorities are recalculated on every request**, so they always reflect the latest exam dates and assessments. No machine learning is involved: every score can be checked by hand.
+
+---
+
 ## Database Schema (Neon PostgreSQL)
 - **`students`**: User credentials with Werkzeug scrypt password hashing.
 - **`student_sessions`**: Active session tokens with expiration and cascade deletion.
@@ -43,6 +59,7 @@ StudyWise/
 │   ├── app.py             # Flask API: auth, courses, topics, dashboard, suggestions
 │   ├── db.py              # PostgreSQL schema, connection pool and parameterized queries
 │   ├── validators.py      # Server-side input validation for every endpoint
+│   ├── priority.py        # Explainable topic prioritization and its configuration
 │   ├── catalog.py         # Curated programs, courses and topics for suggestions
 │   ├── email_service.py   # SMTP delivery for password reset emails
 │   ├── requirements.txt   # Backend dependencies
