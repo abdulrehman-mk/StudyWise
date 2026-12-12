@@ -1,0 +1,30 @@
+# Environment variables & secrets
+.env
+*.env
+backend/.env
+frontend/.env
+
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
+
+# Node dependencies & builds
+node_modules/
+frontend/node_modules/
+dist/
+frontend/dist/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editor directories
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
