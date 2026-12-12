@@ -1,5 +1,28 @@
 import { useState, useEffect } from 'react'
 import './App.css'
+import {
+  LIMITS,
+  validateNewPassword,
+  validateFullName,
+  validateEmail,
+  validateAcademicProgram,
+  validateCourseName,
+  validateCourseCode,
+  validateTopicName,
+  validateLoginInput
+} from './validation'
+import {
+  Icon,
+  Wordmark,
+  ThemeToggle,
+  Readiness,
+  ConfidenceTicks,
+  ReadinessBar,
+  Notice,
+  Spinner,
+  PasswordChecklist
+} from './ui'
+import { readinessCounts } from './readiness'
 
 const BACKEND_URL = 'http://localhost:5000'
 
@@ -22,7 +45,7 @@ const ACADEMIC_PROGRAMS = [
 
 // Topic Assessment Options
 const CONFIDENCE_OPTIONS = [
-  { label: 'Not provided yet', value: '' },
+  { label: 'Not set', value: '' },
   { label: 'Low', value: 'Low' },
   { label: 'Medium', value: 'Medium' },
   { label: 'High', value: 'High' }
@@ -36,211 +59,17 @@ const READINESS_OPTIONS = [
   { label: 'Needs Revision', value: 'Needs Revision' }
 ]
 
-// Custom StudyWise Logo: Open Book + Graduation Cap
-function StudyWiseLogo({ size = 44, className = "" }) {
-  return (
-    <svg 
-      width={size} 
-      height={size} 
-      viewBox="0 0 64 64" 
-      fill="none" 
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      aria-label="StudyWise Logo"
-    >
-      <rect width="64" height="64" rx="16" fill="#172554" />
-      <rect x="1" y="1" width="62" height="62" rx="15" stroke="#14B8A6" strokeOpacity="0.3" strokeWidth="1.5" />
-
-      {/* Graduation Cap */}
-      <path d="M32 13L51 21.5L32 30L13 21.5L32 13Z" fill="#14B8A6" />
-      <path d="M22 25.5V30.5C22 34 26.5 36.5 32 36.5C37.5 36.5 42 34 42 30.5V25.5L32 29.8L22 25.5Z" fill="#0F766E" />
-      <path d="M45.5 24V34C45.5 35 46.5 35.8 47.5 35.5" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" />
-      <circle cx="47.5" cy="36" r="1.5" fill="#FFFFFF" />
-
-      {/* Open Book */}
-      <path d="M32 39V51" stroke="#0F766E" strokeWidth="2.2" strokeLinecap="round" />
-      <path d="M32 41C26.5 37.5 19 37.5 14 40V49.5C19 47 26.5 47 32 50.5V41Z" fill="#FFFFFF" fillOpacity="0.96" />
-      <path d="M32 41C37.5 37.5 45 37.5 50 40V49.5C45 47 37.5 47 32 50.5V41Z" fill="#FFFFFF" fillOpacity="0.96" />
-      <line x1="18" y1="42.5" x2="28" y2="42.5" stroke="#172554" strokeWidth="1.2" strokeLinecap="round" strokeOpacity="0.45" />
-      <line x1="18" y1="45.5" x2="27" y2="45.5" stroke="#172554" strokeWidth="1.2" strokeLinecap="round" strokeOpacity="0.45" />
-      <line x1="36" y1="42.5" x2="46" y2="42.5" stroke="#172554" strokeWidth="1.2" strokeLinecap="round" strokeOpacity="0.45" />
-      <line x1="36" y1="45.5" x2="45" y2="45.5" stroke="#172554" strokeWidth="1.2" strokeLinecap="round" strokeOpacity="0.45" />
-    </svg>
-  )
-}
-
-// Icon Components
-function UserIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
-      <circle cx="12" cy="7" r="4" />
-    </svg>
-  )
-}
-
-function MailIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect width="20" height="16" x="2" y="4" rx="2" />
-      <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
-    </svg>
-  )
-}
-
-function LockIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
-      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-    </svg>
-  )
-}
-
-function CapIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
-      <path d="M6 12v5c3 3 9 3 12 0v-5" />
-    </svg>
-  )
-}
-
-function EyeIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  )
-}
-
-function EyeOffIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
-      <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
-      <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
-      <line x1="2" x2="22" y1="2" y2="22" />
-    </svg>
-  )
-}
-
-function AlertIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="10" />
-      <line x1="12" x2="12" y1="8" y2="12" />
-      <line x1="12" x2="12.01" y1="16" y2="16" />
-    </svg>
-  )
-}
-
-function CheckIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-      <polyline points="22 4 12 14.01 9 11.01" />
-    </svg>
-  )
-}
-
-function PlusIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="12" y1="5" x2="12" y2="19" />
-      <line x1="5" y1="12" x2="19" y2="12" />
-    </svg>
-  )
-}
-
-function PencilIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-      <path d="m15 5 4 4" />
-    </svg>
-  )
-}
-
-function TrashIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M3 6h18" />
-      <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-      <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
-    </svg>
-  )
-}
-
-function CloseIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="18" y1="6" x2="6" y2="18" />
-      <line x1="6" y1="6" x2="18" y2="18" />
-    </svg>
-  )
-}
-
-function BookIcon() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z" />
-      <path d="M6 6h10" />
-      <path d="M6 10h10" />
-    </svg>
-  )
-}
-
-function TagIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z" />
-      <path d="M7 7h.01" />
-    </svg>
-  )
-}
-
-function SparklesIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
-    </svg>
-  )
-}
-
-function AlertTriangleIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
-      <line x1="12" y1="9" x2="12" y2="13" />
-      <line x1="12" y1="17" x2="12.01" y2="17" />
-    </svg>
-  )
-}
-
-function CheckCircleIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-      <polyline points="22 4 12 14.01 9 11.01" />
-    </svg>
-  )
-}
-
-function LayersIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <polygon points="12 2 2 7 12 12 22 7 12 2" />
-      <polyline points="2 17 12 22 22 17" />
-      <polyline points="2 12 12 17 22 12" />
-    </svg>
-  )
-}
-
 function App() {
   // Navigation View: 'login' | 'register' | 'home'
   const [view, setView] = useState('login')
+
+  // Theme: 'light' | 'dark', remembered per browser (index.html applies it before paint)
+  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
+
+  // Dashboard navigation: 'overview' | 'courses' | 'course' | 'attention' | 'system'
+  const [page, setPage] = useState('overview')
+  const [activeCourseId, setActiveCourseId] = useState(null)
+  const [navOpen, setNavOpen] = useState(false)
   const [currentUser, setCurrentUser] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
 
@@ -284,7 +113,6 @@ function App() {
   const [resetFormError, setResetFormError] = useState('')
 
   // System Diagnostics
-  const [showSystemCheck, setShowSystemCheck] = useState(false)
   const [healthStatus, setHealthStatus] = useState(null)
   const [dbStatus, setDbStatus] = useState(null)
 
@@ -339,6 +167,15 @@ function App() {
       t.readinessStatus === 'Currently Performing Well'
     ).length
   }, 0)
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try {
+      localStorage.setItem('studywise_theme', theme)
+    } catch {
+      // Storage unavailable (private mode); the theme still applies for this visit
+    }
+  }, [theme])
 
   // Auto-dismiss logout and login success messages after 5 seconds
   useEffect(() => {
@@ -487,36 +324,35 @@ function App() {
     e.preventDefault()
     setRegError('')
 
-    if (!regFullName.trim()) {
-      setRegError('Please enter your full name.')
+    const nameResult = validateFullName(regFullName)
+    if (nameResult.error) {
+      setRegError(nameResult.error)
       return
     }
-    if (!regEmail.trim()) {
-      setRegError('Please enter your university or personal email.')
-      return
-    }
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-    if (!emailRegex.test(regEmail.trim())) {
-      setRegError('Please provide a valid email address (e.g., student@university.edu).')
+    const emailResult = validateEmail(regEmail)
+    if (emailResult.error) {
+      setRegError(emailResult.error)
       return
     }
 
-    const finalProgram = regProgramSelect === 'Other' ? regCustomProgram.trim() : regProgramSelect
-    if (!finalProgram) {
+    const rawProgram = regProgramSelect === 'Other' ? regCustomProgram : regProgramSelect
+    if (!rawProgram.trim()) {
       setRegError('Please specify your academic program.')
       return
     }
+    const programResult = validateAcademicProgram(rawProgram)
+    if (programResult.error) {
+      setRegError(programResult.error)
+      return
+    }
+    const finalProgram = programResult.value
 
-    if (!regPassword) {
-      setRegError('Please enter a password.')
-      return
-    }
-    if (regPassword.length < 8) {
-      setRegError('Password must be at least 8 characters long.')
-      return
-    }
-    if (regPassword !== regConfirmPassword) {
-      setRegError('Passwords do not match. Please re-enter.')
+    const passwordResult = validateNewPassword(regPassword, regConfirmPassword, {
+      email: emailResult.value,
+      fullName: nameResult.value
+    })
+    if (passwordResult.error) {
+      setRegError(passwordResult.error)
       return
     }
 
@@ -529,8 +365,8 @@ function App() {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          fullName: regFullName.trim(),
-          email: regEmail.trim(),
+          fullName: nameResult.value,
+          email: emailResult.value,
           password: regPassword,
           confirmPassword: regConfirmPassword,
           academicProgram: finalProgram
@@ -542,10 +378,10 @@ function App() {
       if (!response.ok) {
         setRegError(data.error || 'Registration failed. Please check your inputs.')
       } else {
-        setLoginEmail(regEmail.trim())
+        setLoginEmail(emailResult.value)
         setLoginPassword('')
         setLoginError('')
-        setLoginSuccessMessage('Registration successful! Please sign in with your password.')
+        setLoginSuccessMessage('Account created. Sign in with your new password.')
         setRegFullName('')
         setRegEmail('')
         setRegPassword('')
@@ -566,8 +402,9 @@ function App() {
     setLoginError('')
     setLoginSuccessMessage('')
 
-    if (!loginEmail.trim() || !loginPassword) {
-      setLoginError('Please enter both email and password.')
+    const loginResult = validateLoginInput(loginEmail, loginPassword)
+    if (loginResult.error) {
+      setLoginError(loginResult.error)
       return
     }
 
@@ -580,7 +417,7 @@ function App() {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          email: loginEmail.trim(),
+          email: loginResult.value,
           password: loginPassword
         })
       })
@@ -592,6 +429,7 @@ function App() {
       } else {
         localStorage.setItem('studywise_token', data.token)
         setCurrentUser(data.student)
+        setPage('overview')
         setLoginPassword('')
         setView('home')
       }
@@ -621,7 +459,9 @@ function App() {
     localStorage.removeItem('studywise_token')
     setCurrentUser(null)
     setCourses([])
-    setLoginSuccessMessage('You have logged out successfully.')
+    setPage('overview')
+    setActiveCourseId(null)
+    setLoginSuccessMessage('You have signed out.')
     setLoginError('')
     setView('login')
   }
@@ -632,16 +472,12 @@ function App() {
     setForgotError('')
     setForgotSuccess('')
 
-    const trimmedEmail = forgotEmail.trim()
-    if (!trimmedEmail) {
-      setForgotError('Please enter your email address.')
+    const forgotResult = validateEmail(forgotEmail)
+    if (forgotResult.error) {
+      setForgotError(forgotResult.error)
       return
     }
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-    if (!emailRegex.test(trimmedEmail)) {
-      setForgotError('Please provide a valid email address (e.g., student@university.edu).')
-      return
-    }
+    const trimmedEmail = forgotResult.value
 
     setForgotSubmitting(true)
     try {
@@ -672,16 +508,9 @@ function App() {
     e.preventDefault()
     setResetFormError('')
 
-    if (!resetPassword) {
-      setResetFormError('Please enter a new password.')
-      return
-    }
-    if (resetPassword.length < 8) {
-      setResetFormError('Password must be at least 8 characters long.')
-      return
-    }
-    if (resetPassword !== resetConfirmPassword) {
-      setResetFormError('Passwords do not match. Please re-enter.')
+    const resetResult = validateNewPassword(resetPassword, resetConfirmPassword)
+    if (resetResult.error) {
+      setResetFormError(resetResult.error)
       return
     }
 
@@ -709,7 +538,7 @@ function App() {
         setLoginEmail('')
         setLoginPassword('')
         setLoginError('')
-        setLoginSuccessMessage('Your password has been successfully reset! Please sign in with your new password.')
+        setLoginSuccessMessage('Password updated. Sign in with your new password.')
         setView('login')
         setResetPassword('')
         setResetConfirmPassword('')
@@ -752,13 +581,18 @@ function App() {
     e.preventDefault()
     setCourseFormError('')
 
-    const trimmedName = courseFormName.trim()
-    const trimmedCode = courseFormCode.trim()
-
-    if (!trimmedName) {
-      setCourseFormError('Course Name is required.')
+    const courseNameResult = validateCourseName(courseFormName)
+    if (courseNameResult.error) {
+      setCourseFormError(courseNameResult.error)
       return
     }
+    const courseCodeResult = validateCourseCode(courseFormCode)
+    if (courseCodeResult.error) {
+      setCourseFormError(courseCodeResult.error)
+      return
+    }
+    const trimmedName = courseNameResult.value
+    const trimmedCode = courseCodeResult.value
 
     const token = localStorage.getItem('studywise_token')
     if (!token) return
@@ -789,10 +623,10 @@ function App() {
       } else {
         if (isEdit) {
           setCourses(courses.map(c => c.id === data.course.id ? { ...data.course, topics: c.topics || [] } : c))
-          setAlertBanner({ type: 'success', message: `Course "${data.course.courseName}" updated successfully.` })
+          setAlertBanner({ type: 'success', message: `Saved ${data.course.courseName}` })
         } else {
           setCourses([data.course, ...courses])
-          setAlertBanner({ type: 'success', message: `Course "${data.course.courseName}" added to your curriculum.` })
+          setAlertBanner({ type: 'success', message: `Added ${data.course.courseName}` })
         }
         setCourseModalOpen(false)
         setTimeout(() => setAlertBanner(null), 4000)
@@ -826,7 +660,8 @@ function App() {
         setAlertBanner({ type: 'error', message: data.error || 'Failed to delete course.' })
       } else {
         setCourses(courses.filter(c => c.id !== courseToDelete.id))
-        setAlertBanner({ type: 'success', message: `Course "${courseToDelete.courseName}" deleted successfully.` })
+        if (activeCourseId === courseToDelete.id) setPage('courses')
+        setAlertBanner({ type: 'success', message: `Deleted ${courseToDelete.courseName}` })
         setTimeout(() => setAlertBanner(null), 4000)
       }
     } catch (err) {
@@ -872,11 +707,12 @@ function App() {
     e.preventDefault()
     setTopicFormError('')
 
-    const trimmedTopic = topicFormName.trim()
-    if (!trimmedTopic) {
-      setTopicFormError('Topic Name is required.')
+    const topicResult = validateTopicName(topicFormName)
+    if (topicResult.error) {
+      setTopicFormError(topicResult.error)
       return
     }
+    const trimmedTopic = topicResult.value
 
     const token = localStorage.getItem('studywise_token')
     if (!token || !activeCourseForTopic) return
@@ -928,8 +764,8 @@ function App() {
         setAlertBanner({
           type: 'success',
           message: isEdit
-            ? `Topic "${savedTopic.topicName}" updated successfully.`
-            : `Topic "${savedTopic.topicName}" added to ${activeCourseForTopic.courseName}.`
+            ? `Saved ${savedTopic.topicName}`
+            : `Added ${savedTopic.topicName} to ${activeCourseForTopic.courseName}`
         })
         setTopicModalOpen(false)
         setTimeout(() => setAlertBanner(null), 4000)
@@ -969,7 +805,7 @@ function App() {
             topics: (course.topics || []).filter(t => t.id !== topicToDelete.id)
           }
         }))
-        setAlertBanner({ type: 'success', message: `Topic "${topicToDelete.topicName}" deleted successfully.` })
+        setAlertBanner({ type: 'success', message: `Deleted ${topicToDelete.topicName}` })
         setTimeout(() => setAlertBanner(null), 4000)
       }
     } catch (err) {
@@ -1002,1291 +838,1025 @@ function App() {
     }
   }
 
-  // Helper Badge Renderers
-  const renderConfidenceBadge = (confidence) => {
-    if (confidence === 'High') {
-      return <span className="badge-conf badge-conf-high">● High Confidence</span>
-    } else if (confidence === 'Medium') {
-      return <span className="badge-conf badge-conf-medium">● Medium Confidence</span>
-    } else if (confidence === 'Low') {
-      return <span className="badge-conf badge-conf-low">● Low Confidence</span>
-    } else {
-      return <span className="badge-conf badge-conf-none">○ Unassessed Confidence</span>
-    }
+  // ---------------------------------------------------------------------------
+  // Presentation helpers
+  // ---------------------------------------------------------------------------
+  const formatDate = (iso) =>
+    iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : ''
+
+  const needsAttention = (t) =>
+    t.confidence === 'Low' || t.readinessStatus === 'Needs Practice' || t.readinessStatus === 'Needs Revision'
+
+  const allTopics = courses.flatMap((c) => (c.topics || []).map((t) => ({ ...t, course: c })))
+  const attentionTopics = allTopics.filter(needsAttention)
+  const activeCourse = courses.find((c) => c.id === activeCourseId) || null
+
+  const initials = (name) =>
+    (name || '')
+      .split(' ')
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0].toUpperCase())
+      .join('')
+
+  const go = (nextPage) => {
+    setPage(nextPage)
+    setNavOpen(false)
+    window.scrollTo(0, 0)
   }
 
-  const renderReadinessBadge = (status) => {
-    switch (status) {
-      case 'Currently Performing Well':
-        return <span className="badge-status badge-status-performing">Performing Well</span>
-      case 'Improving':
-        return <span className="badge-status badge-status-improving">Improving</span>
-      case 'Needs Practice':
-        return <span className="badge-status badge-status-practice">Needs Practice</span>
-      case 'Needs Revision':
-        return <span className="badge-status badge-status-revision">Needs Revision</span>
-      default:
-        return <span className="badge-status badge-status-unassessed">Not Yet Assessed</span>
-    }
+  const openCourse = (courseId) => {
+    setActiveCourseId(courseId)
+    go('course')
   }
+
+  const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))
+
+  const percent = (n, total) => (total ? Math.round((n / total) * 100) : 0)
 
   if (authLoading) {
     return (
-      <div className="auth-page">
-        <div style={{ textAlign: 'center' }}>
-          <StudyWiseLogo size={56} />
-          <p style={{ marginTop: '1rem', color: 'var(--text-muted)', fontSize: '0.95rem' }}>
-            Initializing StudyWise...
-          </p>
+      <div className="boot">
+        <Wordmark />
+      </div>
+    )
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shared fragments
+  // ---------------------------------------------------------------------------
+  const renderCourseTable = (list) => (
+    <div className="table-wrap">
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Course</th>
+            <th className="col-code">Code</th>
+            <th className="col-num">Topics</th>
+            <th className="col-bar">Readiness</th>
+            <th className="col-go" aria-label="Open" />
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((course) => (
+            <tr
+              key={course.id}
+              className="row-link"
+              tabIndex={0}
+              onClick={() => openCourse(course.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  openCourse(course.id)
+                }
+              }}
+            >
+              <td className="cell-strong">{course.courseName}</td>
+              <td className="col-code mono muted">{course.courseCode || '—'}</td>
+              <td className="col-num num">{(course.topics || []).length}</td>
+              <td className="col-bar"><ReadinessBar topics={course.topics || []} /></td>
+              <td className="col-go muted"><Icon name="chevronRight" /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+
+  const renderTopicActions = (course, topic) => (
+    <div className="row-actions">
+      <button type="button" className="icon-btn" onClick={(e) => { e.stopPropagation(); handleOpenEditTopicModal(course, topic) }} aria-label={`Edit ${topic.topicName}`} title="Edit">
+        <Icon name="pencil" />
+      </button>
+      <button type="button" className="icon-btn danger" onClick={(e) => { e.stopPropagation(); handleOpenDeleteTopicModal(course, topic) }} aria-label={`Delete ${topic.topicName}`} title="Delete">
+        <Icon name="trash" />
+      </button>
+    </div>
+  )
+
+  const renderNoCourses = () => (
+    <div className="empty">
+      <h3>No courses yet</h3>
+      <p>
+        Add the courses you are taking this semester. Suggestions are ready for {currentUser.academicProgram}, or you can enter your own.
+      </p>
+      <button type="button" className="btn btn-primary" onClick={handleOpenAddCourseModal}>
+        <Icon name="plus" /> Add course
+      </button>
+    </div>
+  )
+
+  // ---------------------------------------------------------------------------
+  // Pages
+  // ---------------------------------------------------------------------------
+  const renderOverview = () => {
+    const distribution = readinessCounts(allTopics)
+    return (
+      <>
+        <header className="page-head">
+          <div>
+            <p className="eyebrow">{currentUser.academicProgram}</p>
+            <h1 className="page-title">Overview</h1>
+          </div>
+          <button type="button" className="btn btn-primary" onClick={handleOpenAddCourseModal}>
+            <Icon name="plus" /> Add course
+          </button>
+        </header>
+
+        <section className="stats" aria-label="Summary">
+          <div className="stat">
+            <span className="stat-label">Courses</span>
+            <span className="stat-value num">{totalCoursesCount}</span>
+            <span className="stat-note">This semester</span>
+          </div>
+          <div className="stat">
+            <span className="stat-label">Topics</span>
+            <span className="stat-value num">{totalTopicsCount}</span>
+            <span className="stat-note">Across {totalCoursesCount} {totalCoursesCount === 1 ? 'course' : 'courses'}</span>
+          </div>
+          <div className="stat">
+            <span className="stat-label">Need attention</span>
+            <span className="stat-value num">{topicsNeedingAttention}</span>
+            <span className="stat-note">Low confidence, practice or revision</span>
+          </div>
+          <div className="stat">
+            <span className="stat-label">Confident</span>
+            <span className="stat-value num">{confidentTopicsCount}</span>
+            <span className="stat-note">High confidence or performing well</span>
+          </div>
+        </section>
+
+        {coursesLoading && courses.length === 0 ? (
+          <div className="panel loading-panel"><Spinner /> Loading your courses</div>
+        ) : courses.length === 0 ? (
+          renderNoCourses()
+        ) : (
+          <>
+            <section className="split">
+              <div className="panel readiness-panel">
+                <div className="panel-head">
+                  <h2 className="panel-title">Readiness</h2>
+                  <span className="muted mono small">{totalTopicsCount} topics</span>
+                </div>
+                <ReadinessBar topics={allTopics} size="lg" />
+                <ul className="legend">
+                  {distribution.map((d) => (
+                    <li key={d.value} className="legend-row">
+                      <span className="legend-name">
+                        <span className={`dot tone-${d.tone}`} aria-hidden="true" />
+                        {d.short}
+                      </span>
+                      <span className="legend-track" aria-hidden="true">
+                        <span className={`legend-fill tone-${d.tone}`} style={{ width: `${percent(d.count, totalTopicsCount)}%` }} />
+                      </span>
+                      <span className="legend-count num">{d.count}</span>
+                      <span className="legend-pct num muted">{percent(d.count, totalTopicsCount)}%</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="panel">
+                <div className="panel-head">
+                  <h2 className="panel-title">Needs attention</h2>
+                  {attentionTopics.length > 5 && (
+                    <button type="button" className="link" onClick={() => go('attention')}>View all</button>
+                  )}
+                </div>
+                {attentionTopics.length === 0 ? (
+                  <p className="muted">Nothing flagged. Topics with low confidence or marked for practice or revision show up here.</p>
+                ) : (
+                  <ul className="mini-list">
+                    {attentionTopics.slice(0, 5).map((t) => (
+                      <li key={t.id}>
+                        <button type="button" className="mini-row" onClick={() => openCourse(t.course.id)}>
+                          <span className="mini-main">
+                            <span className="mini-title">{t.topicName}</span>
+                            <span className="mini-sub">{t.course.courseName}</span>
+                          </span>
+                          <Readiness status={t.readinessStatus} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+
+            <section className="section">
+              <div className="section-head">
+                <h2 className="section-title">Courses</h2>
+                <button type="button" className="link" onClick={() => go('courses')}>Manage courses</button>
+              </div>
+              {renderCourseTable(courses)}
+            </section>
+          </>
+        )}
+      </>
+    )
+  }
+
+  const renderCourses = () => (
+    <>
+      <header className="page-head">
+        <div>
+          <p className="eyebrow">{totalCoursesCount} {totalCoursesCount === 1 ? 'course' : 'courses'} · {totalTopicsCount} topics</p>
+          <h1 className="page-title">Courses</h1>
+        </div>
+        <button type="button" className="btn btn-primary" onClick={handleOpenAddCourseModal}>
+          <Icon name="plus" /> Add course
+        </button>
+      </header>
+      {coursesLoading && courses.length === 0 ? (
+        <div className="panel loading-panel"><Spinner /> Loading your courses</div>
+      ) : courses.length === 0 ? renderNoCourses() : renderCourseTable(courses)}
+    </>
+  )
+
+  const renderCourseDetail = () => {
+    const course = activeCourse
+    const topics = course.topics || []
+    const distribution = readinessCounts(topics).filter((d) => d.count > 0)
+    return (
+      <>
+        <button type="button" className="back" onClick={() => go('courses')}>
+          <Icon name="chevronLeft" /> Courses
+        </button>
+        <header className="page-head">
+          <div>
+            <p className="eyebrow mono">{course.courseCode || 'No code'}{course.createdAt ? ` · Added ${formatDate(course.createdAt)}` : ''}</p>
+            <h1 className="page-title">{course.courseName}</h1>
+          </div>
+          <div className="head-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => handleOpenEditCourseModal(course)}>
+              <Icon name="pencil" /> Edit
+            </button>
+            <button type="button" className="btn btn-secondary btn-danger-text" onClick={() => handleOpenDeleteCourseModal(course)}>
+              <Icon name="trash" /> Delete
+            </button>
+            <button type="button" className="btn btn-primary" onClick={() => handleOpenAddTopicModal(course)}>
+              <Icon name="plus" /> Add topic
+            </button>
+          </div>
+        </header>
+
+        <section className="panel course-summary">
+          <div className="panel-head">
+            <h2 className="panel-title">Readiness</h2>
+            <span className="muted mono small">{topics.length} {topics.length === 1 ? 'topic' : 'topics'}</span>
+          </div>
+          <ReadinessBar topics={topics} size="md" />
+          {distribution.length > 0 && (
+            <ul className="inline-legend">
+              {distribution.map((d) => (
+                <li key={d.value}>
+                  <span className={`dot tone-${d.tone}`} aria-hidden="true" />
+                  {d.short} <span className="num muted">{d.count}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="section">
+          <div className="section-head">
+            <h2 className="section-title">Topics</h2>
+          </div>
+          {topics.length === 0 ? (
+            <div className="empty">
+              <h3>No topics in this course yet</h3>
+              <p>Add the topics this course covers, then rate your confidence and readiness for each.</p>
+              <button type="button" className="btn btn-primary" onClick={() => handleOpenAddTopicModal(course)}>
+                <Icon name="plus" /> Add topic
+              </button>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Topic</th>
+                    <th className="col-conf">Confidence</th>
+                    <th className="col-ready">Readiness</th>
+                    <th className="col-actions" aria-label="Actions" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {topics.map((topic) => (
+                    <tr key={topic.id}>
+                      <td className="cell-strong">{topic.topicName}</td>
+                      <td className="col-conf"><ConfidenceTicks level={topic.confidence} /></td>
+                      <td className="col-ready"><Readiness status={topic.readinessStatus} /></td>
+                      <td className="col-actions">{renderTopicActions(course, topic)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </>
+    )
+  }
+
+  const renderAttention = () => (
+    <>
+      <header className="page-head">
+        <div>
+          <p className="eyebrow">Low confidence, or marked for practice or revision</p>
+          <h1 className="page-title">Needs attention</h1>
+        </div>
+      </header>
+      {attentionTopics.length === 0 ? (
+        <div className="empty">
+          <h3>Nothing flagged</h3>
+          <p>When you mark a topic as low confidence, or as needing practice or revision, it is listed here.</p>
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Topic</th>
+                <th className="col-course">Course</th>
+                <th className="col-conf">Confidence</th>
+                <th className="col-ready">Readiness</th>
+                <th className="col-actions" aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {attentionTopics.map((t) => (
+                <tr key={t.id}>
+                  <td className="cell-strong">{t.topicName}</td>
+                  <td className="col-course">
+                    <button type="button" className="link link-quiet" onClick={() => openCourse(t.course.id)}>
+                      {t.course.courseName}
+                    </button>
+                  </td>
+                  <td className="col-conf"><ConfidenceTicks level={t.confidence} /></td>
+                  <td className="col-ready"><Readiness status={t.readinessStatus} /></td>
+                  <td className="col-actions">{renderTopicActions(t.course, t)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  )
+
+  const renderSystem = () => (
+    <>
+      <header className="page-head">
+        <div>
+          <p className="eyebrow">Connectivity checks</p>
+          <h1 className="page-title">System status</h1>
+        </div>
+      </header>
+      <div className="status-list">
+        <div className="panel status-item">
+          <div className="status-head">
+            <div>
+              <h2 className="panel-title">Flask API</h2>
+              <p className="muted mono small">GET /api/health</p>
+            </div>
+            <button type="button" className="btn btn-secondary" onClick={testHealth}>Run check</button>
+          </div>
+          {healthStatus && (
+            <>
+              <p className={healthStatus.error ? 'status-line bad' : 'status-line ok'}>
+                <span className="dot" aria-hidden="true" /> {healthStatus.error ? 'Unreachable' : 'Responding'}
+              </p>
+              <pre className="code">{JSON.stringify(healthStatus, null, 2)}</pre>
+            </>
+          )}
+        </div>
+        <div className="panel status-item">
+          <div className="status-head">
+            <div>
+              <h2 className="panel-title">PostgreSQL database</h2>
+              <p className="muted mono small">GET /api/db-check</p>
+            </div>
+            <button type="button" className="btn btn-secondary" onClick={testDb}>Run check</button>
+          </div>
+          {dbStatus && (
+            <>
+              <p className={dbStatus.success ? 'status-line ok' : 'status-line bad'}>
+                <span className="dot" aria-hidden="true" /> {dbStatus.success ? 'Connected' : 'Not connected'}
+              </p>
+              <pre className="code">{JSON.stringify(dbStatus, null, 2)}</pre>
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  )
+
+  // ---------------------------------------------------------------------------
+  // Modals
+  // ---------------------------------------------------------------------------
+  const renderModal = ({ open, busy, onClose, title, subtitle, children, footer, onSubmit, labelId }) => {
+    if (!open) return null
+    const body = (
+      <>
+        <div className="modal-head">
+          <div>
+            <h2 className="modal-title" id={labelId}>{title}</h2>
+            {subtitle && <p className="modal-sub">{subtitle}</p>}
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} disabled={busy} aria-label="Close">
+            <Icon name="close" />
+          </button>
+        </div>
+        <div className="modal-body">{children}</div>
+        <div className="modal-foot">{footer}</div>
+      </>
+    )
+    return (
+      <div className="overlay" onMouseDown={() => !busy && onClose()}>
+        <div
+          className="modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={labelId}
+          onMouseDown={(e) => e.stopPropagation()}
+          onKeyDown={(e) => { if (e.key === 'Escape' && !busy) onClose() }}
+        >
+          {onSubmit ? <form onSubmit={onSubmit} noValidate>{body}</form> : body}
         </div>
       </div>
     )
   }
 
-  // =========================================================================
-  // VIEW 1: Authenticated Student Home & Academic Dashboard
-  // =========================================================================
-  if (view === 'home' && currentUser) {
-    return (
-      <div className="home-page">
-        {/* Navigation Bar */}
-        <header className="home-nav">
-          <div className="home-nav-brand">
-            <StudyWiseLogo size={44} />
-            <div className="nav-brand-text">
-              <span className="home-nav-title">StudyWise</span>
-              <span className="nav-tagline">Learning Platform</span>
+  const renderModals = () => (
+    <>
+      {renderModal({
+        open: courseModalOpen,
+        busy: courseFormSubmitting,
+        onClose: () => setCourseModalOpen(false),
+        title: editingCourse ? 'Edit course' : 'Add course',
+        labelId: 'courseModalTitle',
+        onSubmit: handleSaveCourse,
+        children: (
+          <>
+            {courseFormError && <Notice>{courseFormError}</Notice>}
+            {!editingCourse && courseSuggestions.length > 0 && (
+              <div className="suggest">
+                <p className="suggest-label">Suggested for {currentUser.academicProgram}</p>
+                <div className="chips">
+                  {courseSuggestions.map((sug, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      className={courseFormName === sug.name ? 'chip active' : 'chip'}
+                      onClick={() => {
+                        setCourseFormName(sug.name)
+                        if (sug.code) setCourseFormCode(sug.code)
+                      }}
+                    >
+                      {sug.name}
+                      {sug.code && <span className="mono muted"> {sug.code}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="field">
+              <label htmlFor="courseName">Course name</label>
+              <input
+                id="courseName"
+                maxLength={LIMITS.courseNameMax}
+                autoComplete="off"
+                type="text"
+                className="input"
+                placeholder="Data Structures and Algorithms"
+                value={courseFormName}
+                onChange={(e) => setCourseFormName(e.target.value)}
+                autoFocus
+                required
+              />
             </div>
-          </div>
+            <div className="field">
+              <label htmlFor="courseCode">Course code <span className="optional">Optional</span></label>
+              <input
+                id="courseCode"
+                maxLength={LIMITS.courseCodeMax}
+                autoComplete="off"
+                type="text"
+                className="input mono upper"
+                placeholder="CS201"
+                value={courseFormCode}
+                onChange={(e) => setCourseFormCode(e.target.value)}
+              />
+              <p className="hint">Letters and numbers, for example CS201 or MATH-101</p>
+            </div>
+          </>
+        ),
+        footer: (
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setCourseModalOpen(false)} disabled={courseFormSubmitting}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={courseFormSubmitting}>
+              {courseFormSubmitting ? <><Spinner /> Saving</> : editingCourse ? 'Save changes' : 'Add course'}
+            </button>
+          </>
+        ),
+      })}
 
-          <div className="home-nav-actions">
-            <div className="home-user-meta">
-              <span className="home-user-name">{currentUser.fullName}</span>
-              <span className="program-badge">{currentUser.academicProgram}</span>
+      {activeCourseForTopic && renderModal({
+        open: topicModalOpen,
+        busy: topicFormSubmitting,
+        onClose: () => setTopicModalOpen(false),
+        title: editingTopic ? 'Edit topic' : 'Add topic',
+        subtitle: activeCourseForTopic.courseName,
+        labelId: 'topicModalTitle',
+        onSubmit: handleSaveTopic,
+        children: (
+          <>
+            {topicFormError && <Notice>{topicFormError}</Notice>}
+            {!editingTopic && topicSuggestions.length > 0 && (
+              <div className="suggest">
+                <p className="suggest-label">Common topics in this course</p>
+                <div className="chips">
+                  {topicSuggestions.map((sug, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      className={topicFormName === sug ? 'chip active' : 'chip'}
+                      onClick={() => setTopicFormName(sug)}
+                    >
+                      {sug}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="field">
+              <label htmlFor="topicName">Topic name</label>
+              <input
+                id="topicName"
+                maxLength={LIMITS.topicNameMax}
+                autoComplete="off"
+                type="text"
+                className="input"
+                placeholder="Binary search trees"
+                value={topicFormName}
+                onChange={(e) => setTopicFormName(e.target.value)}
+                autoFocus
+                required
+              />
             </div>
-            <button onClick={handleLogout} className="btn-signout">
-              Sign Out
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="topicConfidence">Confidence</label>
+                <select id="topicConfidence" className="input" value={topicFormConfidence} onChange={(e) => setTopicFormConfidence(e.target.value)}>
+                  {CONFIDENCE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="topicReadiness">Readiness</label>
+                <select id="topicReadiness" className="input" value={topicFormReadiness} onChange={(e) => setTopicFormReadiness(e.target.value)}>
+                  {READINESS_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </>
+        ),
+        footer: (
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setTopicModalOpen(false)} disabled={topicFormSubmitting}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={topicFormSubmitting}>
+              {topicFormSubmitting ? <><Spinner /> Saving</> : editingTopic ? 'Save changes' : 'Add topic'}
+            </button>
+          </>
+        ),
+      })}
+
+      {courseToDelete && renderModal({
+        open: deleteModalOpen,
+        busy: deleteSubmitting,
+        onClose: () => setDeleteModalOpen(false),
+        title: 'Delete course',
+        labelId: 'deleteCourseTitle',
+        children: (
+          <p className="confirm-text">
+            <strong>{courseToDelete.courseName}</strong>
+            {courseToDelete.courseCode && <span className="mono muted"> {courseToDelete.courseCode}</span>} and its{' '}
+            {(courseToDelete.topics || []).length} {(courseToDelete.topics || []).length === 1 ? 'topic' : 'topics'} will be permanently deleted. This cannot be undone.
+          </p>
+        ),
+        footer: (
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setDeleteModalOpen(false)} disabled={deleteSubmitting}>Cancel</button>
+            <button type="button" className="btn btn-danger" onClick={handleConfirmDeleteCourse} disabled={deleteSubmitting}>
+              {deleteSubmitting ? <><Spinner /> Deleting</> : 'Delete course'}
+            </button>
+          </>
+        ),
+      })}
+
+      {topicToDelete && renderModal({
+        open: deleteTopicModalOpen,
+        busy: deleteTopicSubmitting,
+        onClose: () => setDeleteTopicModalOpen(false),
+        title: 'Delete topic',
+        labelId: 'deleteTopicTitle',
+        children: (
+          <p className="confirm-text">
+            <strong>{topicToDelete.topicName}</strong> will be removed from {activeCourseForTopic?.courseName}. This cannot be undone.
+          </p>
+        ),
+        footer: (
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setDeleteTopicModalOpen(false)} disabled={deleteTopicSubmitting}>Cancel</button>
+            <button type="button" className="btn btn-danger" onClick={handleConfirmDeleteTopic} disabled={deleteTopicSubmitting}>
+              {deleteTopicSubmitting ? <><Spinner /> Deleting</> : 'Delete topic'}
+            </button>
+          </>
+        ),
+      })}
+    </>
+  )
+
+  // ---------------------------------------------------------------------------
+  // App shell (signed in)
+  // ---------------------------------------------------------------------------
+  if (view === 'home' && currentUser) {
+    const navItems = [
+      { id: 'overview', label: 'Overview', icon: 'overview' },
+      { id: 'courses', label: 'Courses', icon: 'book', count: totalCoursesCount },
+      { id: 'attention', label: 'Needs attention', icon: 'flag', count: topicsNeedingAttention },
+      { id: 'system', label: 'System status', icon: 'activity' },
+    ]
+    const currentPage = page === 'course' && !activeCourse ? 'courses' : page
+
+    return (
+      <div className="shell">
+        <aside className={navOpen ? 'sidebar open' : 'sidebar'} aria-label="Main navigation">
+          <div className="sidebar-brand">
+            <Wordmark />
+            <button type="button" className="icon-btn only-mobile" onClick={() => setNavOpen(false)} aria-label="Close menu">
+              <Icon name="close" />
             </button>
           </div>
-        </header>
 
-        {/* Main Content Area */}
-        <main className="home-main-canvas">
-          {/* Welcome Profile Summary */}
-          <div className="welcome-hero-card">
-            <div className="welcome-header">
-              <div>
-                <div className="welcome-badge-row">
-                  <span className="program-badge-hero">{currentUser.academicProgram}</span>
-                  <div className="active-indicator">
-                    <span className="active-dot"></span>
-                    <span>Active Session</span>
-                  </div>
-                </div>
-                <h1 className="welcome-title">Welcome back, {currentUser.fullName}</h1>
-                <p className="welcome-subtitle">
-                  Manage your courses, track topic confidence, and monitor your learning readiness.
-                </p>
-              </div>
-            </div>
+          <nav className="nav">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={currentPage === item.id || (item.id === 'courses' && currentPage === 'course') ? 'nav-item active' : 'nav-item'}
+                aria-current={currentPage === item.id ? 'page' : undefined}
+                onClick={() => go(item.id)}
+              >
+                <Icon name={item.icon} />
+                <span className="nav-label">{item.label}</span>
+                {item.count > 0 && <span className="nav-count num">{item.count}</span>}
+              </button>
+            ))}
+          </nav>
 
-            {/* Academic Dashboard Statistics Grid: 4 Metric Cards */}
-            <div className="dashboard-stats-grid">
-              <div className="stat-card">
-                <div className="stat-icon-wrapper navy">
-                  <BookIcon />
-                </div>
-                <div className="stat-content">
-                  <span className="stat-label">Total Courses</span>
-                  <span className="stat-value">{totalCoursesCount}</span>
-                  <span className="stat-subtext">Active curriculum</span>
-                </div>
-              </div>
-
-              <div className="stat-card">
-                <div className="stat-icon-wrapper teal">
-                  <LayersIcon />
-                </div>
-                <div className="stat-content">
-                  <span className="stat-label">Total Topics</span>
-                  <span className="stat-value">{totalTopicsCount}</span>
-                  <span className="stat-subtext">Across all courses</span>
-                </div>
-              </div>
-
-              <div className="stat-card stat-card-warning">
-                <div className="stat-icon-wrapper amber">
-                  <AlertTriangleIcon />
-                </div>
-                <div className="stat-content">
-                  <span className="stat-label">Topics Needing Attention</span>
-                  <span className="stat-value amber">{topicsNeedingAttention}</span>
-                  <span className="stat-subtext">Needs practice or review</span>
-                </div>
-              </div>
-
-              <div className="stat-card stat-card-success">
-                <div className="stat-icon-wrapper green">
-                  <CheckCircleIcon />
-                </div>
-                <div className="stat-content">
-                  <span className="stat-label">Confident Topics</span>
-                  <span className="stat-value green">{confidentTopicsCount}</span>
-                  <span className="stat-subtext">High confidence & mastered</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Notification Banner */}
-          {alertBanner && (
-            <div className={`alert-banner ${alertBanner.type === 'error' ? 'alert-error' : 'alert-success'}`}>
-              <span className="alert-icon">
-                {alertBanner.type === 'error' ? <AlertIcon /> : <CheckIcon />}
-              </span>
-              <span>{alertBanner.message}</span>
-            </div>
-          )}
-
-          {/* Courses & Topics Section */}
-          <section className="courses-section">
-            <div className="courses-header-row">
-              <div className="courses-title-group">
-                <h2 className="courses-title">Courses & Topics</h2>
-                <span className="courses-count-pill">
-                  {courses.length} {courses.length === 1 ? 'Course' : 'Courses'}
-                </span>
-              </div>
-              <button onClick={handleOpenAddCourseModal} className="btn-add-course">
-                <PlusIcon />
-                <span>Add Course</span>
+          <div className="nav-section">
+            <div className="nav-section-head">
+              <span>Your courses</span>
+              <button type="button" className="icon-btn sm" onClick={handleOpenAddCourseModal} aria-label="Add course" title="Add course">
+                <Icon name="plus" size={14} />
               </button>
             </div>
-
-            {/* Courses State: Loading / Empty / Grid */}
-            {coursesLoading && courses.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-muted)' }}>
-                <div className="spinner" style={{ margin: '0 auto 0.75rem auto', borderColor: 'rgba(15, 118, 110, 0.3)', borderTopColor: 'var(--teal-accent)', width: '28px', height: '28px' }}></div>
-                <p style={{ fontSize: '0.92rem', margin: 0 }}>Synchronizing courses & topics...</p>
-              </div>
-            ) : courses.length === 0 ? (
-              /* Empty State */
-              <div className="courses-empty-state">
-                <div className="empty-state-icon-wrap">
-                  <BookIcon />
-                </div>
-                <h3 className="empty-state-title">No courses added yet</h3>
-                <p className="empty-state-desc">
-                  Select recommended courses curated for <strong>{currentUser.academicProgram}</strong> or enter your custom subjects to start tracking topic confidence and assessment readiness.
-                </p>
-                <button onClick={handleOpenAddCourseModal} className="btn-add-course">
-                  <PlusIcon />
-                  <span>Add Your First Course</span>
-                </button>
-              </div>
+            {courses.length === 0 ? (
+              <p className="nav-empty">No courses yet</p>
             ) : (
-              /* Enhanced Courses & Topics Grid */
-              <div className="courses-grid" style={{ gridTemplateColumns: '1fr' }}>
-                {courses.map((course) => (
-                  <div key={course.id} className="course-card-enhanced">
-                    {/* Top Row: Course Code, Title & Actions */}
-                    <div className="course-header-row">
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                          <span className="course-code-tag">
-                            {course.courseCode || 'COURSE'}
-                          </span>
-                          <span className="course-date">
-                            {course.createdAt ? new Date(course.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''}
-                          </span>
-                        </div>
-                        <h3 className="course-title-enhanced">{course.courseName}</h3>
-                      </div>
-
-                      <div className="course-actions-toolbar">
-                        <button
-                          onClick={() => handleOpenAddTopicModal(course)}
-                          className="btn-action-edit"
-                          style={{ backgroundColor: 'var(--teal-subtle)', color: 'var(--teal-accent)', borderColor: 'rgba(20, 184, 166, 0.3)' }}
-                          title="Add Topic to this course"
-                        >
-                          <PlusIcon />
-                          <span>Add Topic</span>
-                        </button>
-                        <button
-                          onClick={() => handleOpenEditCourseModal(course)}
-                          className="btn-action-edit"
-                          title="Edit course"
-                        >
-                          <PencilIcon />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          onClick={() => handleOpenDeleteCourseModal(course)}
-                          className="btn-action-delete"
-                          title="Delete course"
-                        >
-                          <TrashIcon />
-                          <span>Delete</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Topics Sub-section */}
-                    <div className="topics-section">
-                      <div className="topics-section-header">
-                        <h4 className="topics-section-title">
-                          Topics ({course.topics ? course.topics.length : 0})
-                        </h4>
-                        <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                          Confidence & Assessment Readiness
-                        </span>
-                      </div>
-
-                      {!course.topics || course.topics.length === 0 ? (
-                        <div className="topics-empty-notice">
-                          <span>No topics added to this course yet. </span>
-                          <button
-                            onClick={() => handleOpenAddTopicModal(course)}
-                            className="link-button-highlight"
-                            style={{ fontSize: '0.85rem' }}
-                          >
-                            Add a topic
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="topics-list">
-                          {course.topics.map((topic) => (
-                            <div key={topic.id} className="topic-item">
-                              <div className="topic-main-info">
-                                <h5 className="topic-title-text">{topic.topicName}</h5>
-                                <div className="topic-badges-group">
-                                  {renderConfidenceBadge(topic.confidence)}
-                                  {renderReadinessBadge(topic.readinessStatus)}
-                                </div>
-                              </div>
-
-                              <div className="topic-actions">
-                                <button
-                                  onClick={() => handleOpenEditTopicModal(course, topic)}
-                                  className="btn-icon-sm"
-                                  title="Edit Topic & Assessment"
-                                >
-                                  <PencilIcon />
-                                </button>
-                                <button
-                                  onClick={() => handleOpenDeleteTopicModal(course, topic)}
-                                  className="btn-icon-sm delete"
-                                  title="Delete Topic"
-                                >
-                                  <TrashIcon />
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
+              <div className="nav-courses">
+                {courses.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={currentPage === 'course' && activeCourseId === c.id ? 'nav-item course active' : 'nav-item course'}
+                    onClick={() => openCourse(c.id)}
+                    title={c.courseName}
+                  >
+                    <span className="nav-code mono">{c.courseCode || '—'}</span>
+                    <span className="nav-label">{c.courseName}</span>
+                  </button>
                 ))}
               </div>
             )}
-          </section>
+          </div>
 
-          {/* System Diagnostics Accordion */}
-          <div className="diagnostic-panel">
-            <div 
-              className="diagnostic-header"
-              onClick={() => setShowSystemCheck(!showSystemCheck)}
-            >
-              <h3 className="diagnostic-title">
-                <LayersIcon /> System Status & Connectivity {showSystemCheck ? '▲' : '▼'}
-              </h3>
-              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                {showSystemCheck ? 'Click to hide' : 'Click to inspect backend & database'}
+          <div className="sidebar-foot">
+            <div className="user">
+              <span className="avatar" aria-hidden="true">{initials(currentUser.fullName)}</span>
+              <span className="user-text">
+                <span className="user-name">{currentUser.fullName}</span>
+                <span className="user-meta">{currentUser.email}</span>
               </span>
             </div>
-
-            {showSystemCheck && (
-              <div className="diagnostic-body">
-                <div className="diagnostic-card">
-                  <div className="diagnostic-card-header">
-                    <strong>Flask API Service</strong>
-                    <button onClick={testHealth} className="btn-test">Test /api/health</button>
-                  </div>
-                  {healthStatus && <pre className="diagnostic-output">{JSON.stringify(healthStatus, null, 2)}</pre>}
-                </div>
-
-                <div className="diagnostic-card">
-                  <div className="diagnostic-card-header">
-                    <strong>Neon PostgreSQL</strong>
-                    <button onClick={testDb} className="btn-test">Test /api/db-check</button>
-                  </div>
-                  {dbStatus && <pre className="diagnostic-output">{JSON.stringify(dbStatus, null, 2)}</pre>}
-                </div>
-              </div>
-            )}
-          </div>
-        </main>
-
-        {/* Modal 1: Add / Edit Course with Program Suggestions */}
-        {courseModalOpen && (
-          <div className="modal-backdrop" onClick={() => !courseFormSubmitting && setCourseModalOpen(false)}>
-            <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-header">
-                <h3 className="modal-title">
-                  {editingCourse ? 'Edit Course' : 'Add Course'}
-                </h3>
-                <button
-                  onClick={() => setCourseModalOpen(false)}
-                  disabled={courseFormSubmitting}
-                  className="btn-close-modal"
-                >
-                  <CloseIcon />
-                </button>
-              </div>
-
-              <form onSubmit={handleSaveCourse}>
-                <div className="modal-body">
-                  {courseFormError && (
-                    <div className="alert-banner alert-error" style={{ marginBottom: '1.25rem' }}>
-                      <span className="alert-icon"><AlertIcon /></span>
-                      <span>{courseFormError}</span>
-                    </div>
-                  )}
-
-                  {/* Program-based course suggestions (shown when adding) */}
-                  {!editingCourse && courseSuggestions.length > 0 && (
-                    <div className="suggestions-box">
-                      <div className="suggestions-header">
-                        <SparklesIcon />
-                        <span>Recommended for {currentUser.academicProgram}</span>
-                      </div>
-                      <div className="suggestions-chips-grid">
-                        {courseSuggestions.map((sug, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            className={`suggestion-chip ${courseFormName === sug.name ? 'active' : ''}`}
-                            onClick={() => {
-                              setCourseFormName(sug.name)
-                              if (sug.code) setCourseFormCode(sug.code)
-                            }}
-                          >
-                            {sug.name} {sug.code ? `(${sug.code})` : ''}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="form-group" style={{ marginBottom: '1.15rem' }}>
-                    <label className="form-label" htmlFor="courseName">
-                      Course Name <span style={{ color: '#dc2626' }}>*</span>
-                    </label>
-                    <div className="input-container">
-                      <span className="input-icon"><BookIcon /></span>
-                      <input
-                        id="courseName"
-                        type="text"
-                        className="form-input"
-                        placeholder="e.g., Data Structures & Algorithms"
-                        value={courseFormName}
-                        onChange={(e) => setCourseFormName(e.target.value)}
-                        autoFocus
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label" htmlFor="courseCode">
-                      Course Code <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(Optional)</span>
-                    </label>
-                    <div className="input-container">
-                      <span className="input-icon"><TagIcon /></span>
-                      <input
-                        id="courseCode"
-                        type="text"
-                        className="form-input"
-                        placeholder="e.g., CS201"
-                        value={courseFormCode}
-                        onChange={(e) => setCourseFormCode(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="modal-footer">
-                  <button
-                    type="button"
-                    onClick={() => setCourseModalOpen(false)}
-                    disabled={courseFormSubmitting}
-                    className="btn-modal-cancel"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={courseFormSubmitting}
-                    className="btn-modal-submit"
-                  >
-                    {courseFormSubmitting ? (
-                      <>
-                        <span className="spinner"></span>
-                        <span>Saving...</span>
-                      </>
-                    ) : (
-                      editingCourse ? 'Save Changes' : 'Add Course'
-                    )}
-                  </button>
-                </div>
-              </form>
+            <div className="foot-actions">
+              <ThemeToggle theme={theme} onToggle={toggleTheme} />
+              <button type="button" className="icon-btn" onClick={handleLogout} aria-label="Sign out" title="Sign out">
+                <Icon name="logout" />
+              </button>
             </div>
+          </div>
+        </aside>
+        {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
+
+        <div className="main">
+          <div className="topbar">
+            <button type="button" className="icon-btn" onClick={() => setNavOpen(true)} aria-label="Open menu">
+              <Icon name="menu" />
+            </button>
+            <Wordmark />
+            <ThemeToggle theme={theme} onToggle={toggleTheme} />
+          </div>
+
+          <main className="content" key={currentPage + (activeCourseId || '')}>
+            {currentPage === 'overview' && renderOverview()}
+            {currentPage === 'courses' && renderCourses()}
+            {currentPage === 'course' && renderCourseDetail()}
+            {currentPage === 'attention' && renderAttention()}
+            {currentPage === 'system' && renderSystem()}
+          </main>
+        </div>
+
+        {alertBanner && (
+          <div className={`toast toast-${alertBanner.type}`} role="status">
+            <Icon name={alertBanner.type === 'error' ? 'alert' : 'check'} />
+            <span>{alertBanner.message}</span>
+            <button type="button" className="icon-btn sm" onClick={() => setAlertBanner(null)} aria-label="Dismiss">
+              <Icon name="close" size={14} />
+            </button>
           </div>
         )}
 
-        {/* Modal 2: Add / Edit Topic with Course Suggestions & Assessment */}
-        {topicModalOpen && activeCourseForTopic && (
-          <div className="modal-backdrop" onClick={() => !topicFormSubmitting && setTopicModalOpen(false)}>
-            <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-header">
-                <div>
-                  <h3 className="modal-title">
-                    {editingTopic ? 'Edit Topic Assessment' : 'Add Topic'}
-                  </h3>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                    Course: {activeCourseForTopic.courseName}
-                  </span>
-                </div>
-                <button
-                  onClick={() => setTopicModalOpen(false)}
-                  disabled={topicFormSubmitting}
-                  className="btn-close-modal"
-                >
-                  <CloseIcon />
-                </button>
-              </div>
-
-              <form onSubmit={handleSaveTopic}>
-                <div className="modal-body">
-                  {topicFormError && (
-                    <div className="alert-banner alert-error" style={{ marginBottom: '1.25rem' }}>
-                      <span className="alert-icon"><AlertIcon /></span>
-                      <span>{topicFormError}</span>
-                    </div>
-                  )}
-
-                  {/* Course-based topic suggestions (shown when adding) */}
-                  {!editingTopic && topicSuggestions.length > 0 && (
-                    <div className="suggestions-box">
-                      <div className="suggestions-header">
-                        <SparklesIcon />
-                        <span>Curated Topics for {activeCourseForTopic.courseName}</span>
-                      </div>
-                      <div className="suggestions-chips-grid">
-                        {topicSuggestions.map((sug, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            className={`suggestion-chip ${topicFormName === sug ? 'active' : ''}`}
-                            onClick={() => setTopicFormName(sug)}
-                          >
-                            {sug}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Topic Name */}
-                  <div className="form-group" style={{ marginBottom: '1.15rem' }}>
-                    <label className="form-label" htmlFor="topicName">
-                      Topic Name <span style={{ color: '#dc2626' }}>*</span>
-                    </label>
-                    <div className="input-container">
-                      <span className="input-icon"><SparklesIcon /></span>
-                      <input
-                        id="topicName"
-                        type="text"
-                        className="form-input"
-                        placeholder="e.g., Binary Search Trees & AVL Trees"
-                        value={topicFormName}
-                        onChange={(e) => setTopicFormName(e.target.value)}
-                        autoFocus
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  {/* Topic Assessment Row */}
-                  <div className="form-row-2col">
-                    <div className="form-group">
-                      <label className="form-label" htmlFor="topicConfidence">
-                        Confidence
-                      </label>
-                      <select
-                        id="topicConfidence"
-                        className="form-select"
-                        style={{ paddingLeft: '0.85rem' }}
-                        value={topicFormConfidence}
-                        onChange={(e) => setTopicFormConfidence(e.target.value)}
-                      >
-                        {CONFIDENCE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="form-group">
-                      <label className="form-label" htmlFor="topicReadiness">
-                        Readiness Status
-                      </label>
-                      <select
-                        id="topicReadiness"
-                        className="form-select"
-                        style={{ paddingLeft: '0.85rem' }}
-                        value={topicFormReadiness}
-                        onChange={(e) => setTopicFormReadiness(e.target.value)}
-                      >
-                        {READINESS_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="modal-footer">
-                  <button
-                    type="button"
-                    onClick={() => setTopicModalOpen(false)}
-                    disabled={topicFormSubmitting}
-                    className="btn-modal-cancel"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={topicFormSubmitting}
-                    className="btn-modal-submit"
-                  >
-                    {topicFormSubmitting ? (
-                      <>
-                        <span className="spinner"></span>
-                        <span>Saving...</span>
-                      </>
-                    ) : (
-                      editingTopic ? 'Save Assessment' : 'Add Topic'
-                    )}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* Modal 3: Delete Course Confirmation */}
-        {deleteModalOpen && courseToDelete && (
-          <div className="modal-backdrop" onClick={() => !deleteSubmitting && setDeleteModalOpen(false)}>
-            <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-header">
-                <h3 className="modal-title" style={{ color: '#b91c1c' }}>
-                  Delete Course
-                </h3>
-                <button
-                  onClick={() => setDeleteModalOpen(false)}
-                  disabled={deleteSubmitting}
-                  className="btn-close-modal"
-                >
-                  <CloseIcon />
-                </button>
-              </div>
-
-              <div className="modal-body">
-                <p className="delete-warning-text">
-                  Are you sure you want to delete <span className="delete-target-name">{courseToDelete.courseName}</span>?
-                  {courseToDelete.courseCode && ` (${courseToDelete.courseCode})`}
-                </p>
-                <p style={{ fontSize: '0.82rem', color: '#dc2626', marginTop: '0.65rem' }}>
-                  This action is permanent and will cascade-delete all associated topics under this course.
-                </p>
-              </div>
-
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  onClick={() => setDeleteModalOpen(false)}
-                  disabled={deleteSubmitting}
-                  className="btn-modal-cancel"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmDeleteCourse}
-                  disabled={deleteSubmitting}
-                  className="btn-modal-delete"
-                >
-                  {deleteSubmitting ? (
-                    <>
-                      <span className="spinner"></span>
-                      <span>Deleting...</span>
-                    </>
-                  ) : (
-                    'Delete Course'
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Modal 4: Delete Topic Confirmation */}
-        {deleteTopicModalOpen && topicToDelete && (
-          <div className="modal-backdrop" onClick={() => !deleteTopicSubmitting && setDeleteTopicModalOpen(false)}>
-            <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-header">
-                <h3 className="modal-title" style={{ color: '#b91c1c' }}>
-                  Delete Topic
-                </h3>
-                <button
-                  onClick={() => setDeleteTopicModalOpen(false)}
-                  disabled={deleteTopicSubmitting}
-                  className="btn-close-modal"
-                >
-                  <CloseIcon />
-                </button>
-              </div>
-
-              <div className="modal-body">
-                <p className="delete-warning-text">
-                  Are you sure you want to remove the topic <span className="delete-target-name">{topicToDelete.topicName}</span> from {activeCourseForTopic?.courseName}?
-                </p>
-              </div>
-
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  onClick={() => setDeleteTopicModalOpen(false)}
-                  disabled={deleteTopicSubmitting}
-                  className="btn-modal-cancel"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmDeleteTopic}
-                  disabled={deleteTopicSubmitting}
-                  className="btn-modal-delete"
-                >
-                  {deleteTopicSubmitting ? (
-                    <>
-                      <span className="spinner"></span>
-                      <span>Deleting...</span>
-                    </>
-                  ) : (
-                    'Delete Topic'
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        {renderModals()}
       </div>
     )
   }
 
-  // =========================================================================
-  // VIEW 2: Registration & Login with Shared Brand Showcase
-  // =========================================================================
-  return (
-    <div className="auth-page">
-      <div className="auth-split-wrapper">
-        {/* Left Side: Brand Showcase */}
-        <section className="auth-showcase">
-          <div className="showcase-content">
-            <div className="showcase-brand">
-              <StudyWiseLogo size={52} />
-              <div className="brand-text-block">
-                <h2 className="brand-name">StudyWise</h2>
-                <span className="brand-tag">Your Learning. Better Organized.</span>
-              </div>
-            </div>
-
-            <h3 className="showcase-heading">
-              Your Learning. <span>Better Organized.</span>
-            </h3>
-
-            <p className="showcase-desc">
-              A personalized learning platform that helps university students organize courses, understand topics, assess their knowledge, and stay on track with their learning goals.
-            </p>
-
-            <div className="showcase-features">
-              <div className="feature-pill">
-                <div className="feature-icon-wrapper">
-                  <CapIcon />
-                </div>
-                <div className="feature-text">
-                  <h4>Personalized Learning Paths</h4>
-                  <p>Organize your learning around your degree program and selected courses.</p>
-                </div>
-              </div>
-
-              <div className="feature-pill">
-                <div className="feature-icon-wrapper">
-                  <SparklesIcon />
-                </div>
-                <div className="feature-text">
-                  <h4>Topic Confidence & Readiness</h4>
-                  <p>Understand your strengths and identify topics that need more practice.</p>
-                </div>
-              </div>
-
-              <div className="feature-pill">
-                <div className="feature-icon-wrapper">
-                  <LayersIcon />
-                </div>
-                <div className="feature-text">
-                  <h4>Your Learning, All in One Place</h4>
-                  <p>Keep your courses, topics, and learning progress organized in one workspace.</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="showcase-footer">
-            <p className="showcase-footer-text">StudyWise • Personalized Learning Platform</p>
-            <span className="platform-status-pill">
-              <span className="active-dot"></span> Active Platform
-            </span>
-          </div>
-        </section>
-
-        {/* Right Side: Interactive Authentication Panel */}
-        <section className="auth-panel">
-          {/* Mobile-only brand header */}
-          <div className="mobile-brand-row">
-            <StudyWiseLogo size={40} />
-            <div>
-              <h2 className="mobile-brand-title">StudyWise</h2>
-              <span className="mobile-brand-tagline">Your Learning. Better Organized.</span>
-            </div>
-          </div>
-
-          {view === 'register' ? (
-            /* --- CREATE ACCOUNT FORM --- */
-            <div>
-              <div className="panel-header">
-                <h1 className="panel-title">Create Your Account</h1>
-                <p className="panel-subtitle">Join StudyWise and organize your university learning in one place.</p>
-              </div>
-
-              {regError && (
-                <div className="alert-banner alert-error">
-                  <span className="alert-icon"><AlertIcon /></span>
-                  <span>{regError}</span>
-                </div>
-              )}
-
-              <form onSubmit={handleRegister} className="auth-form" noValidate>
-                {/* Full Name */}
-                <div className="form-group">
-                  <label className="form-label" htmlFor="fullName">Full Name</label>
-                  <div className="input-container">
-                    <span className="input-icon"><UserIcon /></span>
-                    <input
-                      id="fullName"
-                      type="text"
-                      className="form-input"
-                      placeholder="e.g., Ayesha Khan"
-                      value={regFullName}
-                      onChange={(e) => setRegFullName(e.target.value)}
-                      required
-                    />
-                  </div>
-                </div>
-
-                {/* Email Address */}
-                <div className="form-group">
-                  <label className="form-label" htmlFor="regEmail">Email Address</label>
-                  <div className="input-container">
-                    <span className="input-icon"><MailIcon /></span>
-                    <input
-                      id="regEmail"
-                      type="email"
-                      className="form-input"
-                      placeholder="e.g., student@university.edu"
-                      value={regEmail}
-                      onChange={(e) => setRegEmail(e.target.value)}
-                      required
-                    />
-                  </div>
-                </div>
-
-                {/* Academic Program */}
-                <div className="form-group">
-                  <label className="form-label" htmlFor="academicProgram">Academic Program</label>
-                  <div className="input-container">
-                    <span className="input-icon"><CapIcon /></span>
-                    <select
-                      id="academicProgram"
-                      className="form-select"
-                      value={regProgramSelect}
-                      onChange={(e) => setRegProgramSelect(e.target.value)}
-                    >
-                      {ACADEMIC_PROGRAMS.map((prog) => (
-                        <option key={prog} value={prog}>
-                          {prog === 'Other' ? 'Other / Enter Manually' : prog}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Custom Program Input if 'Other' */}
-                {regProgramSelect === 'Other' && (
-                  <div className="form-group">
-                    <label className="form-label" htmlFor="customProgram">Specify Degree Program Name</label>
-                    <div className="input-container">
-                      <span className="input-icon"><CapIcon /></span>
-                      <input
-                        id="customProgram"
-                        type="text"
-                        className="form-input"
-                        placeholder="e.g., BS Biomedical Sciences"
-                        value={regCustomProgram}
-                        onChange={(e) => setRegCustomProgram(e.target.value)}
-                        required
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Password */}
-                <div className="form-group">
-                  <label className="form-label" htmlFor="regPassword">Password</label>
-                  <div className="input-container">
-                    <span className="input-icon"><LockIcon /></span>
-                    <input
-                      id="regPassword"
-                      type={showRegPassword ? 'text' : 'password'}
-                      className="form-input"
-                      placeholder="At least 8 characters"
-                      value={regPassword}
-                      onChange={(e) => setRegPassword(e.target.value)}
-                      required
-                    />
-                    <button
-                      type="button"
-                      className="input-toggle-btn"
-                      onClick={() => setShowRegPassword(!showRegPassword)}
-                      aria-label="Toggle password visibility"
-                    >
-                      {showRegPassword ? <EyeOffIcon /> : <EyeIcon />}
-                    </button>
-                  </div>
-                  <div className="input-hint-row">
-                    <span>Must be 8+ characters</span>
-                  </div>
-                </div>
-
-                {/* Confirm Password */}
-                <div className="form-group">
-                  <label className="form-label" htmlFor="confirmPassword">Confirm Password</label>
-                  <div className="input-container">
-                    <span className="input-icon"><LockIcon /></span>
-                    <input
-                      id="confirmPassword"
-                      type={showConfirmPassword ? 'text' : 'password'}
-                      className="form-input"
-                      placeholder="Re-enter your password"
-                      value={regConfirmPassword}
-                      onChange={(e) => setRegConfirmPassword(e.target.value)}
-                      required
-                    />
-                    <button
-                      type="button"
-                      className="input-toggle-btn"
-                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      aria-label="Toggle confirm password visibility"
-                    >
-                      {showConfirmPassword ? <EyeOffIcon /> : <EyeIcon />}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={regSubmitting}
-                  className="btn-submit"
-                >
-                  {regSubmitting ? (
-                    <>
-                      <span className="spinner"></span>
-                      <span>Creating Account...</span>
-                    </>
-                  ) : (
-                    'Create Account'
-                  )}
-                </button>
-              </form>
-
-              <div className="auth-footer">
-                Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRegError('')
-                    setLoginSuccessMessage('')
-                    setView('login')
-                  }}
-                  className="link-button-highlight"
-                >
-                  Sign In
-                </button>
-              </div>
-            </div>
-          ) : view === 'forgot-password' ? (
-            /* --- FORGOT PASSWORD FORM --- */
-            <div>
-              <div className="panel-header">
-                <h1 className="panel-title">Forgot Password</h1>
-                <p className="panel-subtitle">Enter your registered email address to receive a secure password reset link.</p>
-              </div>
-
-              {forgotSuccess && (
-                <div className="alert-banner alert-success">
-                  <span className="alert-icon"><CheckIcon /></span>
-                  <span>{forgotSuccess}</span>
-                </div>
-              )}
-
-              {forgotError && (
-                <div className="alert-banner alert-error">
-                  <span className="alert-icon"><AlertIcon /></span>
-                  <span>{forgotError}</span>
-                </div>
-              )}
-
-              <form onSubmit={handleForgotPassword} className="auth-form" noValidate>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="forgotEmail">Email Address</label>
-                  <div className="input-container">
-                    <span className="input-icon"><MailIcon /></span>
-                    <input
-                      id="forgotEmail"
-                      type="email"
-                      className="form-input"
-                      placeholder="e.g., student@university.edu"
-                      value={forgotEmail}
-                      onChange={(e) => setForgotEmail(e.target.value)}
-                      required
-                      autoFocus
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={forgotSubmitting}
-                  className="btn-submit"
-                >
-                  {forgotSubmitting ? (
-                    <>
-                      <span className="spinner"></span>
-                      <span>Sending Reset Link...</span>
-                    </>
-                  ) : (
-                    'Send Reset Link'
-                  )}
-                </button>
-              </form>
-
-              <div className="auth-footer">
-                Remember your password?{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setForgotError('')
-                    setForgotSuccess('')
-                    setView('login')
-                  }}
-                  className="link-button-highlight"
-                >
-                  Back to Sign In
-                </button>
-              </div>
-            </div>
-          ) : view === 'reset-password' ? (
-            /* --- RESET PASSWORD FORM --- */
-            <div>
-              <div className="panel-header">
-                <h1 className="panel-title">Reset Your Password</h1>
-                <p className="panel-subtitle">Choose a new secure password for your StudyWise account.</p>
-              </div>
-
-              {resetVerifying ? (
-                <div style={{ textAlign: 'center', padding: '2.5rem 0', color: 'var(--text-muted)' }}>
-                  <div className="spinner" style={{ margin: '0 auto 0.75rem auto', borderColor: 'rgba(15, 118, 110, 0.3)', borderTopColor: 'var(--teal-accent)', width: '28px', height: '28px' }}></div>
-                  <p style={{ fontSize: '0.92rem', margin: 0 }}>Verifying your reset link...</p>
-                </div>
-              ) : !resetTokenValid ? (
-                <div>
-                  <div className="alert-banner alert-error" style={{ marginBottom: '1.25rem' }}>
-                    <span className="alert-icon"><AlertIcon /></span>
-                    <span>{resetTokenError || 'This password reset link is invalid or has expired.'}</span>
-                  </div>
-                  <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', marginBottom: '1.5rem', lineHeight: 1.5 }}>
-                    Password reset links are single-use and expire after 15 minutes. Please request a new link below.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setForgotEmail('')
-                      setForgotError('')
-                      setForgotSuccess('')
-                      setView('forgot-password')
-                    }}
-                    className="btn-submit"
-                  >
-                    Request New Reset Link
-                  </button>
-                  <div className="auth-footer" style={{ marginTop: '1.5rem' }}>
-                    <button
-                      type="button"
-                      onClick={() => setView('login')}
-                      className="link-button-highlight"
-                    >
-                      ← Back to Sign In
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div>
-                  {resetMaskedEmail && (
-                    <div className="reset-account-pill">
-                      <span>Account: <strong>{resetMaskedEmail}</strong></span>
-                    </div>
-                  )}
-
-                  {resetFormError && (
-                    <div className="alert-banner alert-error">
-                      <span className="alert-icon"><AlertIcon /></span>
-                      <span>{resetFormError}</span>
-                    </div>
-                  )}
-
-                  <form onSubmit={handleResetPasswordSubmit} className="auth-form" noValidate>
-                    {/* New Password */}
-                    <div className="form-group">
-                      <label className="form-label" htmlFor="resetPassword">New Password</label>
-                      <div className="input-container">
-                        <span className="input-icon"><LockIcon /></span>
-                        <input
-                          id="resetPassword"
-                          type={showResetPassword ? 'text' : 'password'}
-                          className="form-input"
-                          placeholder="At least 8 characters"
-                          value={resetPassword}
-                          onChange={(e) => setResetPassword(e.target.value)}
-                          required
-                          autoFocus
-                        />
-                        <button
-                          type="button"
-                          className="input-toggle-btn"
-                          onClick={() => setShowResetPassword(!showResetPassword)}
-                          aria-label="Toggle password visibility"
-                        >
-                          {showResetPassword ? <EyeOffIcon /> : <EyeIcon />}
-                        </button>
-                      </div>
-                      <div className="input-hint-row">
-                        <span>Must be 8+ characters</span>
-                      </div>
-                    </div>
-
-                    {/* Confirm Password */}
-                    <div className="form-group">
-                      <label className="form-label" htmlFor="resetConfirmPassword">Confirm New Password</label>
-                      <div className="input-container">
-                        <span className="input-icon"><LockIcon /></span>
-                        <input
-                          id="resetConfirmPassword"
-                          type={showResetConfirmPassword ? 'text' : 'password'}
-                          className="form-input"
-                          placeholder="Re-enter your new password"
-                          value={resetConfirmPassword}
-                          onChange={(e) => setResetConfirmPassword(e.target.value)}
-                          required
-                        />
-                        <button
-                          type="button"
-                          className="input-toggle-btn"
-                          onClick={() => setShowResetConfirmPassword(!showResetConfirmPassword)}
-                          aria-label="Toggle confirm password visibility"
-                        >
-                          {showResetConfirmPassword ? <EyeOffIcon /> : <EyeIcon />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={resetSubmitting}
-                      className="btn-submit"
-                    >
-                      {resetSubmitting ? (
-                        <>
-                          <span className="spinner"></span>
-                          <span>Updating Password...</span>
-                        </>
-                      ) : (
-                        'Reset Password'
-                      )}
-                    </button>
-                  </form>
-
-                  <div className="auth-footer">
-                    <button
-                      type="button"
-                      onClick={() => setView('login')}
-                      className="link-button-highlight"
-                    >
-                      ← Back to Sign In
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            /* --- SIGN IN FORM --- */
-            <div>
-              <div className="panel-header">
-                <h1 className="panel-title">Welcome Back</h1>
-                <p className="panel-subtitle">Sign in to continue your learning journey.</p>
-              </div>
-
-              {loginSuccessMessage && (
-                <div className="alert-banner alert-success" style={{ justifyContent: 'space-between' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <span className="alert-icon"><CheckIcon /></span>
-                    <span>{loginSuccessMessage}</span>
-                  </div>
-                  <button 
-                    type="button" 
-                    onClick={() => setLoginSuccessMessage('')}
-                    style={{ background: 'none', border: 'none', color: '#166534', cursor: 'pointer', padding: '0 4px', fontSize: '1.1rem', lineHeight: 1 }}
-                    title="Dismiss"
-                  >
-                    ×
-                  </button>
-                </div>
-              )}
-
-              {loginError && (
-                <div className="alert-banner alert-error">
-                  <span className="alert-icon"><AlertIcon /></span>
-                  <span>{loginError}</span>
-                </div>
-              )}
-
-              <form onSubmit={handleLogin} className="auth-form" noValidate>
-                {/* Email Address */}
-                <div className="form-group">
-                  <label className="form-label" htmlFor="loginEmail">Email Address</label>
-                  <div className="input-container">
-                    <span className="input-icon"><MailIcon /></span>
-                    <input
-                      id="loginEmail"
-                      type="email"
-                      className="form-input"
-                      placeholder="e.g., student@university.edu"
-                      value={loginEmail}
-                      onChange={(e) => setLoginEmail(e.target.value)}
-                      required
-                    />
-                  </div>
-                </div>
-
-                {/* Password */}
-                <div className="form-group">
-                  <div className="form-label-row">
-                    <label className="form-label" htmlFor="loginPassword">Password</label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setForgotEmail(loginEmail)
-                        setForgotError('')
-                        setForgotSuccess('')
-                        setView('forgot-password')
-                      }}
-                      className="link-button-forgot"
-                    >
-                      Forgot password?
-                    </button>
-                  </div>
-                  <div className="input-container">
-                    <span className="input-icon"><LockIcon /></span>
-                    <input
-                      id="loginPassword"
-                      type={showLoginPassword ? 'text' : 'password'}
-                      className="form-input"
-                      placeholder="Enter your password"
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      required
-                    />
-                    <button
-                      type="button"
-                      className="input-toggle-btn"
-                      onClick={() => setShowLoginPassword(!showLoginPassword)}
-                      aria-label="Toggle password visibility"
-                    >
-                      {showLoginPassword ? <EyeOffIcon /> : <EyeIcon />}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={loginSubmitting}
-                  className="btn-submit"
-                >
-                  {loginSubmitting ? (
-                    <>
-                      <span className="spinner"></span>
-                      <span>Authenticating...</span>
-                    </>
-                  ) : (
-                    'Sign In'
-                  )}
-                </button>
-              </form>
-
-              <div className="auth-footer">
-                Don't have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginError('')
-                    setLoginSuccessMessage('')
-                    setView('register')
-                  }}
-                  className="link-button-highlight"
-                >
-                  Register
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
+  // ---------------------------------------------------------------------------
+  // Signed-out screens
+  // ---------------------------------------------------------------------------
+  const passwordField = ({ id, label, value, onChange, show, onToggleShow, placeholder, autoComplete, describedBy, autoFocus, extra }) => (
+    <div className="field">
+      {extra || <label htmlFor={id}>{label}</label>}
+      <div className="input-wrap">
+        <input
+          id={id}
+          type={show ? 'text' : 'password'}
+          className="input"
+          placeholder={placeholder}
+          value={value}
+          onChange={onChange}
+          maxLength={LIMITS.passwordMax}
+          autoComplete={autoComplete}
+          aria-describedby={describedBy}
+          autoFocus={autoFocus}
+          required
+        />
+        <button type="button" className="input-btn" onClick={onToggleShow} aria-label={show ? 'Hide password' : 'Show password'}>
+          <Icon name={show ? 'eyeOff' : 'eye'} />
+        </button>
       </div>
+    </div>
+  )
+
+  const switchTo = (nextView) => {
+    setRegError('')
+    setLoginError('')
+    setForgotError('')
+    setForgotSuccess('')
+    setView(nextView)
+  }
+
+  const renderAuthForm = () => {
+    if (view === 'register') {
+      return (
+        <>
+          <div className="auth-head">
+            <h1 className="auth-title">Create your account</h1>
+            <p className="auth-sub">Set up your courses and start tracking how ready you are for each topic.</p>
+          </div>
+          {regError && <Notice>{regError}</Notice>}
+          <form onSubmit={handleRegister} className="form" noValidate>
+            <div className="field">
+              <label htmlFor="fullName">Full name</label>
+              <input id="fullName" maxLength={LIMITS.nameMax} autoComplete="name" type="text" className="input" placeholder="Ayesha Khan" value={regFullName} onChange={(e) => setRegFullName(e.target.value)} required />
+            </div>
+            <div className="field">
+              <label htmlFor="regEmail">Email</label>
+              <input id="regEmail" maxLength={LIMITS.emailMax} autoComplete="email" inputMode="email" type="email" className="input" placeholder="you@university.edu" value={regEmail} onChange={(e) => setRegEmail(e.target.value)} required />
+            </div>
+            <div className="field">
+              <label htmlFor="academicProgram">Degree program</label>
+              <select id="academicProgram" className="input" value={regProgramSelect} onChange={(e) => setRegProgramSelect(e.target.value)}>
+                {ACADEMIC_PROGRAMS.map((prog) => (
+                  <option key={prog} value={prog}>{prog === 'Other' ? 'Other, enter manually' : prog}</option>
+                ))}
+              </select>
+            </div>
+            {regProgramSelect === 'Other' && (
+              <div className="field">
+                <label htmlFor="customProgram">Program name</label>
+                <input id="customProgram" maxLength={LIMITS.programMax} autoComplete="off" type="text" className="input" placeholder="BS Biomedical Sciences" value={regCustomProgram} onChange={(e) => setRegCustomProgram(e.target.value)} required />
+              </div>
+            )}
+            {passwordField({
+              id: 'regPassword', label: 'Password', value: regPassword,
+              onChange: (e) => setRegPassword(e.target.value),
+              show: showRegPassword, onToggleShow: () => setShowRegPassword(!showRegPassword),
+              placeholder: 'Create a password', autoComplete: 'new-password', describedBy: 'regPasswordRules',
+            })}
+            {passwordField({
+              id: 'confirmPassword', label: 'Confirm password', value: regConfirmPassword,
+              onChange: (e) => setRegConfirmPassword(e.target.value),
+              show: showConfirmPassword, onToggleShow: () => setShowConfirmPassword(!showConfirmPassword),
+              placeholder: 'Repeat the password', autoComplete: 'new-password',
+            })}
+            <PasswordChecklist id="regPasswordRules" password={regPassword} confirm={regConfirmPassword} email={regEmail} fullName={regFullName} />
+            <button type="submit" className="btn btn-primary btn-block" disabled={regSubmitting}>
+              {regSubmitting ? <><Spinner /> Creating account</> : 'Create account'}
+            </button>
+          </form>
+          <p className="auth-switch">
+            Already registered? <button type="button" className="link" onClick={() => { setLoginSuccessMessage(''); switchTo('login') }}>Sign in</button>
+          </p>
+        </>
+      )
+    }
+
+    if (view === 'forgot-password') {
+      return (
+        <>
+          <div className="auth-head">
+            <h1 className="auth-title">Reset your password</h1>
+            <p className="auth-sub">Enter the email you registered with and we will send you a reset link. It expires after 15 minutes.</p>
+          </div>
+          {forgotSuccess && <Notice type="success">{forgotSuccess}</Notice>}
+          {forgotError && <Notice>{forgotError}</Notice>}
+          <form onSubmit={handleForgotPassword} className="form" noValidate>
+            <div className="field">
+              <label htmlFor="forgotEmail">Email</label>
+              <input id="forgotEmail" maxLength={LIMITS.emailMax} autoComplete="email" inputMode="email" type="email" className="input" placeholder="you@university.edu" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} required autoFocus />
+            </div>
+            <button type="submit" className="btn btn-primary btn-block" disabled={forgotSubmitting}>
+              {forgotSubmitting ? <><Spinner /> Sending link</> : 'Send reset link'}
+            </button>
+          </form>
+          <p className="auth-switch">
+            <button type="button" className="link" onClick={() => switchTo('login')}>Back to sign in</button>
+          </p>
+        </>
+      )
+    }
+
+    if (view === 'reset-password') {
+      return (
+        <>
+          <div className="auth-head">
+            <h1 className="auth-title">Choose a new password</h1>
+            {resetMaskedEmail && resetTokenValid && <p className="auth-sub">For <span className="mono">{resetMaskedEmail}</span></p>}
+          </div>
+          {resetVerifying ? (
+            <div className="loading-line"><Spinner /> Checking your reset link</div>
+          ) : !resetTokenValid ? (
+            <>
+              <Notice>{resetTokenError || 'This password reset link is invalid or has expired.'}</Notice>
+              <p className="auth-sub spaced">Reset links work once and expire after 15 minutes.</p>
+              <button type="button" className="btn btn-primary btn-block" onClick={() => { setForgotEmail(''); switchTo('forgot-password') }}>
+                Request a new link
+              </button>
+              <p className="auth-switch">
+                <button type="button" className="link" onClick={() => switchTo('login')}>Back to sign in</button>
+              </p>
+            </>
+          ) : (
+            <>
+              {resetFormError && <Notice>{resetFormError}</Notice>}
+              <form onSubmit={handleResetPasswordSubmit} className="form" noValidate>
+                {passwordField({
+                  id: 'resetPassword', label: 'New password', value: resetPassword,
+                  onChange: (e) => setResetPassword(e.target.value),
+                  show: showResetPassword, onToggleShow: () => setShowResetPassword(!showResetPassword),
+                  placeholder: 'Create a password', autoComplete: 'new-password', describedBy: 'resetPasswordRules', autoFocus: true,
+                })}
+                {passwordField({
+                  id: 'resetConfirmPassword', label: 'Confirm new password', value: resetConfirmPassword,
+                  onChange: (e) => setResetConfirmPassword(e.target.value),
+                  show: showResetConfirmPassword, onToggleShow: () => setShowResetConfirmPassword(!showResetConfirmPassword),
+                  placeholder: 'Repeat the password', autoComplete: 'new-password',
+                })}
+                <PasswordChecklist id="resetPasswordRules" password={resetPassword} confirm={resetConfirmPassword} />
+                <button type="submit" className="btn btn-primary btn-block" disabled={resetSubmitting}>
+                  {resetSubmitting ? <><Spinner /> Updating password</> : 'Update password'}
+                </button>
+              </form>
+              <p className="auth-switch">
+                <button type="button" className="link" onClick={() => switchTo('login')}>Back to sign in</button>
+              </p>
+            </>
+          )}
+        </>
+      )
+    }
+
+    return (
+      <>
+        <div className="auth-head">
+          <h1 className="auth-title">Sign in</h1>
+          <p className="auth-sub">Pick up where you left off with your courses and topics.</p>
+        </div>
+        {loginSuccessMessage && <Notice type="success">{loginSuccessMessage}</Notice>}
+        {loginError && <Notice>{loginError}</Notice>}
+        <form onSubmit={handleLogin} className="form" noValidate>
+          <div className="field">
+            <label htmlFor="loginEmail">Email</label>
+            <input id="loginEmail" maxLength={LIMITS.emailMax} autoComplete="email" inputMode="email" type="email" className="input" placeholder="you@university.edu" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} required />
+          </div>
+          {passwordField({
+            id: 'loginPassword', value: loginPassword,
+            onChange: (e) => setLoginPassword(e.target.value),
+            show: showLoginPassword, onToggleShow: () => setShowLoginPassword(!showLoginPassword),
+            placeholder: 'Your password', autoComplete: 'current-password',
+            extra: (
+              <div className="label-row">
+                <label htmlFor="loginPassword">Password</label>
+                <button type="button" className="link small" onClick={() => { setForgotEmail(loginEmail); switchTo('forgot-password') }}>
+                  Forgot password
+                </button>
+              </div>
+            ),
+          })}
+          <button type="submit" className="btn btn-primary btn-block" disabled={loginSubmitting}>
+            {loginSubmitting ? <><Spinner /> Signing in</> : 'Sign in'}
+          </button>
+        </form>
+        <p className="auth-switch">
+          New to StudyWise? <button type="button" className="link" onClick={() => switchTo('register')}>Create an account</button>
+        </p>
+      </>
+    )
+  }
+
+  // Sample data for the product preview on the sign-in screen
+  const previewTopics = [
+    { id: 1, topicName: 'Entity-relationship modeling', confidence: 'High', readinessStatus: 'Currently Performing Well' },
+    { id: 2, topicName: 'Normalization to 3NF and BCNF', confidence: 'Medium', readinessStatus: 'Improving' },
+    { id: 3, topicName: 'Transactions and ACID', confidence: 'Low', readinessStatus: 'Needs Practice' },
+    { id: 4, topicName: 'Query optimization', confidence: 'Low', readinessStatus: 'Needs Revision' },
+    { id: 5, topicName: 'Indexing with B+ trees', confidence: 'Medium', readinessStatus: 'Improving' },
+  ]
+
+  return (
+    <div className="auth">
+      <section className="auth-pane">
+        <header className="auth-bar">
+          <Wordmark />
+          <ThemeToggle theme={theme} onToggle={toggleTheme} />
+        </header>
+        <div className="auth-body">
+          <div className="auth-card">{renderAuthForm()}</div>
+        </div>
+        <footer className="auth-foot muted">StudyWise · coursework and topic readiness for university students</footer>
+      </section>
+
+      <section className="auth-aside" aria-hidden="true">
+        <div className="aside-inner">
+          <h2 className="aside-title">See which topics need work before the exam does</h2>
+          <p className="aside-sub">
+            List your courses, break them into topics, and rate your confidence and readiness for each one.
+          </p>
+
+          <div className="preview">
+            <div className="preview-head">
+              <div>
+                <p className="mono muted small">CS301</p>
+                <p className="preview-title">Database Systems</p>
+              </div>
+              <span className="muted mono small">5 topics</span>
+            </div>
+            <ReadinessBar topics={previewTopics} size="md" />
+            <ul className="preview-list">
+              {previewTopics.map((t) => (
+                <li key={t.id} className="preview-row">
+                  <span className="preview-topic">{t.topicName}</span>
+                  <ConfidenceTicks level={t.confidence} />
+                  <Readiness status={t.readinessStatus} />
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <ul className="aside-points">
+            <li><span className="point-key">Program-aware</span> Course suggestions based on your degree program</li>
+            <li><span className="point-key">Topic by topic</span> Confidence and readiness for every topic you study</li>
+            <li><span className="point-key">One place</span> All your courses and progress in a single workspace</li>
+          </ul>
+        </div>
+      </section>
     </div>
   )
 }
