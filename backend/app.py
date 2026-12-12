@@ -4,6 +4,7 @@ from pathlib import Path
 import secrets
 import threading
 from datetime import datetime, timezone, timedelta
+import click
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from dotenv import load_dotenv
@@ -18,6 +19,12 @@ from db import (
     init_db,
     test_db_connection,
     find_student_by_email,
+    update_student_profile,
+    set_student_role,
+    get_study_hours,
+    set_study_hours,
+    get_system_counts,
+    get_topic_history,
     create_session,
     get_student_by_token,
     delete_session,
@@ -65,6 +72,8 @@ from validators import (
     validate_readiness,
     validate_reset_token,
     validate_email_code,
+    validate_study_hours,
+    validate_role,
     require_string,
     is_valid_session_token,
     is_valid_db_id,
@@ -203,6 +212,16 @@ def serialize_topic(t):
         "createdAt": _iso(t["created_at"]),
     }
 
+def serialize_student(s):
+    return {
+        "id": s["id"],
+        "fullName": s["full_name"],
+        "email": s["email"],
+        "academicProgram": s["academic_program"],
+        "role": s["role"],
+        "createdAt": _iso(s.get("created_at")),
+    }
+
 def serialize_course(c, topics=()):
     return {
         "id": c["id"],
@@ -247,6 +266,22 @@ def get_current_student():
     student = get_student_by_token(token)
     return student, token
 
+def require_student():
+    """(student, None) for a signed-in request, otherwise (None, 401 response)."""
+    student, _ = get_current_student()
+    if not student:
+        return None, (jsonify({"error": "Authentication required. Please log in."}), 401)
+    return student, None
+
+def require_admin():
+    """Like require_student, but only admins pass; students get 403 (FR-18)."""
+    student, err = require_student()
+    if err:
+        return None, err
+    if student["role"] != "admin":
+        return None, (jsonify({"error": "Only administrators can use this."}), 403)
+    return student, None
+
 # --- Phase 1 Connectivity Endpoints ---
 
 @app.route("/api/health", methods=["GET"])
@@ -260,7 +295,10 @@ def health_check():
 
 @app.route("/api/db-check", methods=["GET"])
 def db_check():
-    """Simple endpoint to verify connection to Neon PostgreSQL."""
+    """Admin only: verify the connection to Neon PostgreSQL."""
+    _, err = require_admin()
+    if err:
+        return err
     result = test_db_connection()
     status_code = 200 if result.get("success") else 503
     return jsonify(result), status_code
@@ -400,12 +438,7 @@ def verify_signup_code():
         return jsonify({
             "success": True,
             "message": "Email verified. Sign in with your new password.",
-            "student": {
-                "id": student["id"],
-                "fullName": student["full_name"],
-                "email": student["email"],
-                "academicProgram": student["academic_program"]
-            }
+            "student": serialize_student(student)
         }), 201
     except Exception as e:
         print(f"Error verifying sign-up code: {e}")
@@ -455,12 +488,7 @@ def login():
             "success": True,
             "message": "Login successful.",
             "token": token,
-            "student": {
-                "id": student["id"],
-                "fullName": student["full_name"],
-                "email": student["email"],
-                "academicProgram": student["academic_program"]
-            }
+            "student": serialize_student(student)
         }), 200
 
     except Exception as e:
@@ -477,18 +505,98 @@ def get_current_user():
 
         return jsonify({
             "success": True,
-            "student": {
-                "id": student["id"],
-                "fullName": student["full_name"],
-                "email": student["email"],
-                "academicProgram": student["academic_program"],
-                "createdAt": student["created_at"].isoformat() if student.get("created_at") else None
-            }
+            "student": serialize_student(student)
         }), 200
 
     except Exception as e:
         print(f"Error checking authentication: {e}")
         return jsonify({"error": "A server error occurred checking authentication."}), 500
+
+@app.route("/api/admin/overview", methods=["GET"])
+def admin_overview():
+    """Admin only: account and content totals across the whole system."""
+    _, err = require_admin()
+    if err:
+        return err
+    try:
+        counts = get_system_counts()
+        return jsonify({
+            "students": counts["students"],
+            "admins": counts["admins"],
+            "courses": counts["courses"],
+            "topics": counts["topics"],
+            "activeSessions": counts["active_sessions"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading admin overview: {e}")
+        return jsonify({"error": "Failed to load system totals."}), 500
+
+# --- Profile (FR-20, FR-21) and study hours (FR-44) ---
+
+@app.route("/api/profile", methods=["GET"])
+def get_profile():
+    student, err = require_student()
+    if err:
+        return err
+    try:
+        return jsonify({
+            "student": serialize_student(student),
+            "studyHours": get_study_hours(student["id"]),
+        }), 200
+    except Exception as e:
+        print(f"Error loading profile: {e}")
+        return jsonify({"error": "Failed to load your profile."}), 500
+
+@app.route("/api/profile", methods=["PUT"])
+def edit_profile():
+    """Change name and degree program. Email changes are not offered: it is the sign-in identity."""
+    student, err = require_student()
+    if err:
+        return err
+    data, err = get_json_body()
+    if err:
+        return err
+    fields, err = read_fields(data, [
+        ("fullName", "Full name", True),
+        ("academicProgram", "Academic program", True),
+    ])
+    if err:
+        return err
+    full_name, msg = validate_full_name(fields["fullName"])
+    if msg:
+        return bad_request(msg)
+    academic_program, msg = validate_academic_program(fields["academicProgram"])
+    if msg:
+        return bad_request(msg)
+
+    try:
+        updated = update_student_profile(student["id"], full_name, academic_program)
+        return jsonify({
+            "success": True,
+            "message": "Profile saved.",
+            "student": serialize_student(updated),
+        }), 200
+    except Exception as e:
+        print(f"Error updating profile: {e}")
+        return jsonify({"error": "Failed to save your profile."}), 500
+
+@app.route("/api/profile/study-hours", methods=["PUT"])
+def edit_study_hours():
+    student, err = require_student()
+    if err:
+        return err
+    data, err = get_json_body()
+    if err:
+        return err
+    week, msg = validate_study_hours(data.get("hours"))
+    if msg:
+        return bad_request(msg)
+    try:
+        set_study_hours(student["id"], week)
+        return jsonify({"success": True, "message": "Study hours saved.", "studyHours": week}), 200
+    except Exception as e:
+        print(f"Error saving study hours: {e}")
+        return jsonify({"error": "Failed to save study hours."}), 500
 
 @app.route("/api/auth/logout", methods=["POST"])
 def logout():
@@ -1004,6 +1112,27 @@ def edit_topic(topic_id):
         print(f"Error updating topic: {e}")
         return jsonify({"error": "Failed to update topic."}), 500
 
+@app.route("/api/topics/<int:topic_id>/history", methods=["GET"])
+def topic_history(topic_id):
+    """Dated confidence and readiness records of one topic, oldest first (FR-36)."""
+    student, err = require_student()
+    if err:
+        return err
+    if not is_valid_db_id(topic_id):
+        return jsonify({"error": "Topic not found or access denied."}), 404
+    try:
+        rows = get_topic_history(topic_id, student["id"])
+        if rows is None:
+            return jsonify({"error": "Topic not found or access denied."}), 404
+        return jsonify({"history": [{
+            "confidence": r["confidence"],
+            "readinessStatus": r["readiness_status"],
+            "recordedAt": _iso(r["recorded_at"]),
+        } for r in rows]}), 200
+    except Exception as e:
+        print(f"Error loading topic history: {e}")
+        return jsonify({"error": "Failed to load topic history."}), 500
+
 @app.route("/api/topics/<int:topic_id>", methods=["DELETE"])
 def remove_topic(topic_id):
     """Delete a topic owned by the student."""
@@ -1025,6 +1154,20 @@ def remove_topic(topic_id):
     except Exception as e:
         print(f"Error deleting topic: {e}")
         return jsonify({"error": "Failed to delete topic."}), 500
+
+@app.cli.command("set-role")
+@click.argument("email")
+@click.argument("role")
+def set_role_command(email, role):
+    """Make an account an admin or a student: flask --app app set-role EMAIL admin"""
+    email, msg = validate_email(email)
+    if not msg:
+        role, msg = validate_role(role)
+    if msg:
+        raise click.UsageError(msg)
+    if not set_student_role(email, role):
+        raise click.ClickException(f"No account uses {email}.")
+    click.echo(f"{email} is now {role}.")
 
 if __name__ == "__main__":
     try:

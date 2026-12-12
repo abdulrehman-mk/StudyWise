@@ -11,6 +11,8 @@ import {
   validateTopicName,
   validateExamDate,
   validateEmailCode,
+  validateStudyHours,
+  WEEKDAYS,
   validateLoginInput
 } from './validation'
 import {
@@ -26,9 +28,12 @@ import {
   PasswordChecklist
 } from './ui'
 import { readinessCounts } from './readiness'
-import { addDaysIso, daysUntil, describeCountdown, formatIsoDate, todayIso } from './dates'
+import { addDaysIso, daysUntil, describeCountdown, formatIsoDate, formatTimestamp, todayIso } from './dates'
 
 const BACKEND_URL = 'http://localhost:5000'
+
+// Authorization header for the signed-in student's session
+const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('studywise_token')}` })
 
 // Commonly used university degree programs
 const ACADEMIC_PROGRAMS = [
@@ -70,7 +75,7 @@ function App() {
   // Theme: 'light' | 'dark', remembered per browser (index.html applies it before paint)
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
 
-  // Dashboard navigation: 'overview' | 'courses' | 'course' | 'attention' | 'system'
+  // Dashboard navigation: 'overview' | 'priorities' | 'courses' | 'course' | 'attention' | 'profile' | 'system' (admins only)
   const [page, setPage] = useState('overview')
   const [activeCourseId, setActiveCourseId] = useState(null)
   const [navOpen, setNavOpen] = useState(false)
@@ -124,10 +129,25 @@ function App() {
   // System Diagnostics
   const [healthStatus, setHealthStatus] = useState(null)
   const [dbStatus, setDbStatus] = useState(null)
+  const [adminTotals, setAdminTotals] = useState(null)
+  const [adminTotalsError, setAdminTotalsError] = useState('')
+
+  // Profile page: details form and weekly study hours (kept as text while typing)
+  const [profileName, setProfileName] = useState('')
+  const [profileProgramSelect, setProfileProgramSelect] = useState('')
+  const [profileCustomProgram, setProfileCustomProgram] = useState('')
+  const [profileError, setProfileError] = useState('')
+  const [profileNotice, setProfileNotice] = useState('')
+  const [profileSaving, setProfileSaving] = useState(false)
+  const [studyHours, setStudyHours] = useState(null)
+  const [hoursError, setHoursError] = useState('')
+  const [hoursNotice, setHoursNotice] = useState('')
+  const [hoursSaving, setHoursSaving] = useState(false)
 
   // Courses Module State
   const [courses, setCourses] = useState([])
-  const [coursesLoading, setCoursesLoading] = useState(false)
+  // True until the signed-in student's courses arrive
+  const [coursesLoading, setCoursesLoading] = useState(true)
   const [courseModalOpen, setCourseModalOpen] = useState(false)
   const [editingCourse, setEditingCourse] = useState(null)
   const [courseFormName, setCourseFormName] = useState('')
@@ -158,6 +178,11 @@ function App() {
   const [priorities, setPriorities] = useState(null)
   const [prioritiesFailed, setPrioritiesFailed] = useState(false)
   const [priorityCourseFilter, setPriorityCourseFilter] = useState('all')
+
+  // Readiness history modal: the topic shown, and its records (null while loading)
+  const [historyTopic, setHistoryTopic] = useState(null)
+  const [history, setHistory] = useState(null)
+  const [historyError, setHistoryError] = useState('')
 
   const [deleteTopicModalOpen, setDeleteTopicModalOpen] = useState(false)
   const [topicToDelete, setTopicToDelete] = useState(null)
@@ -203,35 +228,63 @@ function App() {
     }
   }, [loginSuccessMessage])
 
-  // Fetch Student Courses & Embedded Topics from API
-  const fetchCourses = async () => {
+  // Handle Logout
+  const handleLogout = async () => {
     const token = localStorage.getItem('studywise_token')
-    if (!token) return
+    if (token) {
+      try {
+        await fetch(`${BACKEND_URL}/api/auth/logout`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`
+          }
+        })
+      } catch {
+        // Cleanup continues
+      }
+    }
 
+    localStorage.removeItem('studywise_token')
+    setCurrentUser(null)
+    setCourses([])
     setCoursesLoading(true)
-    try {
-      const response = await fetch(`${BACKEND_URL}/api/courses`, {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      })
-      if (response.ok) {
+    setPriorities(null)
+    setPage('overview')
+    setActiveCourseId(null)
+    setLoginSuccessMessage('You have signed out.')
+    setLoginError('')
+    setView('login')
+  }
+
+  // Load courses with their topics once a student is signed in
+  const userId = currentUser?.id
+  useEffect(() => {
+    const token = localStorage.getItem('studywise_token')
+    if (!userId || view !== 'home' || !token) return
+    const controller = new AbortController()
+    fetch(`${BACKEND_URL}/api/courses`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal
+    })
+      .then(async (response) => {
+        if (response.status === 401) return handleLogout()
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
         const data = await response.json()
         setCourses(data.courses || [])
-      } else if (response.status === 401) {
-        handleLogout()
-      }
-    } catch (err) {
-      console.error('Failed to load courses:', err)
-    } finally {
-      setCoursesLoading(false)
-    }
-  }
+        setCoursesLoading(false)
+      })
+      .catch((err) => {
+        if (err.name === 'AbortError') return
+        console.error('Failed to load courses:', err)
+        setCoursesLoading(false)
+      })
+    return () => controller.abort()
+  }, [userId, view])
 
   // Priorities are recalculated by the server on every change to courses or topics (FR-41)
   useEffect(() => {
     const token = localStorage.getItem('studywise_token')
-    if (!currentUser || !token) return
+    if (!userId || !token) return
     const controller = new AbortController()
     fetch(`${BACKEND_URL}/api/priorities`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -247,7 +300,7 @@ function App() {
       })
     // A newer change supersedes an in-flight request
     return () => controller.abort()
-  }, [courses, currentUser])
+  }, [courses, userId])
 
   // Fetch Program-based Course Suggestions
   const fetchCourseSuggestions = async (program) => {
@@ -312,13 +365,17 @@ function App() {
     initApp()
   }, [])
 
-  // Auto-fetch courses and suggestions whenever authenticated user is active
+  // Course suggestions follow the student's degree program
+  const userProgram = currentUser?.academicProgram
   useEffect(() => {
-    if (currentUser && view === 'home') {
-      fetchCourses()
-      fetchCourseSuggestions(currentUser.academicProgram)
-    }
-  }, [currentUser, view])
+    if (!userProgram) return
+    const controller = new AbortController()
+    fetch(`${BACKEND_URL}/api/suggestions/courses?program=${encodeURIComponent(userProgram)}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (data) setCourseSuggestions(data.suggestions || []) })
+      .catch((err) => { if (err.name !== 'AbortError') setCourseSuggestions([]) })
+    return () => controller.abort()
+  }, [userProgram])
 
   // Tick once a second while the resend button is on cooldown
   useEffect(() => {
@@ -454,32 +511,6 @@ function App() {
     } finally {
       setLoginSubmitting(false)
     }
-  }
-
-  // Handle Logout
-  const handleLogout = async () => {
-    const token = localStorage.getItem('studywise_token')
-    if (token) {
-      try {
-        await fetch(`${BACKEND_URL}/api/auth/logout`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
-        })
-      } catch {
-        // Cleanup continues
-      }
-    }
-
-    localStorage.removeItem('studywise_token')
-    setCurrentUser(null)
-    setCourses([])
-    setPage('overview')
-    setActiveCourseId(null)
-    setLoginSuccessMessage('You have signed out.')
-    setLoginError('')
-    setView('login')
   }
 
   // Confirm the emailed code: creates the account, or unlocks choosing a new password
@@ -795,6 +826,22 @@ function App() {
     setTopicModalOpen(true)
   }
 
+  const handleOpenHistory = async (course, topic) => {
+    setHistoryTopic({ ...topic, courseName: course.courseName })
+    setHistory(null)
+    setHistoryError('')
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/topics/${topic.id}/history`, {
+        headers: authHeaders()
+      })
+      const data = await response.json()
+      if (response.ok) setHistory(data.history)
+      else setHistoryError(data.error || 'History could not be loaded.')
+    } catch {
+      setHistoryError('Unable to connect to the server. Please try again.')
+    }
+  }
+
   const handleOpenDeleteTopicModal = (course, topic) => {
     setActiveCourseForTopic(course)
     setTopicToDelete(topic)
@@ -930,7 +977,7 @@ function App() {
 
   const testDb = async () => {
     try {
-      const res = await fetch(`${BACKEND_URL}/api/db-check`)
+      const res = await fetch(`${BACKEND_URL}/api/db-check`, { headers: authHeaders() })
       const data = await res.json()
       setDbStatus(data)
     } catch {
@@ -966,6 +1013,10 @@ function App() {
   const attentionTopics = allTopics.filter(needsAttention)
   const activeCourse = courses.find((c) => c.id === activeCourseId) || null
   const highPriorityCount = (priorities || []).filter((t) => t.priority === 'High').length
+  const upcomingExams = courses
+    .filter((c) => c.examDate && daysUntil(c.examDate) >= 0)
+    .sort((x, y) => x.examDate.localeCompare(y.examDate))
+  const isAdmin = currentUser?.role === 'admin'
 
   const initials = (name) =>
     (name || '')
@@ -979,6 +1030,102 @@ function App() {
     setPage(nextPage)
     setNavOpen(false)
     window.scrollTo(0, 0)
+  }
+
+  const openProfile = async () => {
+    const program = currentUser.academicProgram
+    const listed = ACADEMIC_PROGRAMS.includes(program) && program !== 'Other'
+    setProfileName(currentUser.fullName)
+    setProfileProgramSelect(listed ? program : 'Other')
+    setProfileCustomProgram(listed ? '' : program)
+    setProfileError('')
+    setProfileNotice('')
+    setHoursError('')
+    setHoursNotice('')
+    setStudyHours(null)
+    go('profile')
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/profile`, { headers: authHeaders() })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error)
+      setStudyHours(data.studyHours.map((h) => (h === null ? '' : String(h))))
+    } catch {
+      setStudyHours(Array(7).fill(''))
+      setHoursError('Saved study hours could not be loaded. Please refresh the page.')
+    }
+  }
+
+  const openSystem = async () => {
+    setAdminTotals(null)
+    setAdminTotalsError('')
+    go('system')
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/admin/overview`, { headers: authHeaders() })
+      const data = await response.json()
+      if (response.ok) setAdminTotals(data)
+      else setAdminTotalsError(data.error || 'System totals could not be loaded.')
+    } catch {
+      setAdminTotalsError('Unable to connect to the server. Please try again.')
+    }
+  }
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault()
+    setProfileError('')
+    setProfileNotice('')
+    const nameResult = validateFullName(profileName)
+    if (nameResult.error) return setProfileError(nameResult.error)
+    const programResult = validateAcademicProgram(profileProgramSelect === 'Other' ? profileCustomProgram : profileProgramSelect)
+    if (programResult.error) return setProfileError(programResult.error)
+
+    setProfileSaving(true)
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/profile`, {
+        method: 'PUT',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fullName: nameResult.value, academicProgram: programResult.value })
+      })
+      const data = await response.json()
+      if (!response.ok) {
+        setProfileError(data.error || 'Your profile could not be saved.')
+      } else {
+        setCurrentUser(data.student)
+        setProfileName(data.student.fullName)
+        setProfileNotice('Profile saved.')
+      }
+    } catch {
+      setProfileError('Unable to connect to the server. Please try again.')
+    } finally {
+      setProfileSaving(false)
+    }
+  }
+
+  const handleSaveStudyHours = async (e) => {
+    e.preventDefault()
+    setHoursError('')
+    setHoursNotice('')
+    const result = validateStudyHours(studyHours)
+    if (result.error) return setHoursError(result.error)
+
+    setHoursSaving(true)
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/profile/study-hours`, {
+        method: 'PUT',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hours: result.value })
+      })
+      const data = await response.json()
+      if (!response.ok) {
+        setHoursError(data.error || 'Study hours could not be saved.')
+      } else {
+        setStudyHours(data.studyHours.map(String))
+        setHoursNotice('Study hours saved.')
+      }
+    } catch {
+      setHoursError('Unable to connect to the server. Please try again.')
+    } finally {
+      setHoursSaving(false)
+    }
   }
 
   const openCourse = (courseId) => {
@@ -1043,6 +1190,9 @@ function App() {
 
   const renderTopicActions = (course, topic) => (
     <div className="row-actions">
+      <button type="button" className="icon-btn" onClick={(e) => { e.stopPropagation(); handleOpenHistory(course, topic) }} aria-label={`Readiness history of ${topic.topicName}`} title="History">
+        <Icon name="history" />
+      </button>
       <button type="button" className="icon-btn" onClick={(e) => { e.stopPropagation(); handleOpenEditTopicModal(course, topic) }} aria-label={`Edit ${topic.topicName}`} title="Edit">
         <Icon name="pencil" />
       </button>
@@ -1110,6 +1260,64 @@ function App() {
           renderNoCourses()
         ) : (
           <>
+            <section className="split split-even">
+              <div className="panel">
+                <div className="panel-head">
+                  <h2 className="panel-title">Upcoming exams</h2>
+                  <span className="muted mono small">{upcomingExams.length} scheduled</span>
+                </div>
+                {upcomingExams.length === 0 ? (
+                  <p className="muted">No upcoming exam dates. Add them to your courses so topics can be ranked by urgency.</p>
+                ) : (
+                  <ul className="mini-list">
+                    {upcomingExams.slice(0, 5).map((c) => (
+                      <li key={c.id}>
+                        <button type="button" className="mini-row" onClick={() => openCourse(c.id)}>
+                          <span className="mini-main">
+                            <span className="mini-title">{c.courseName}</span>
+                            <span className="mini-sub">{formatIsoDate(c.examDate)}</span>
+                          </span>
+                          <span className={daysUntil(c.examDate) <= 14 ? 'exam-soon small num' : 'muted small num'}>
+                            {describeCountdown(daysUntil(c.examDate))}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="panel">
+                <div className="panel-head">
+                  <h2 className="panel-title">Top priorities</h2>
+                  {priorities && priorities.length > 5 && (
+                    <button type="button" className="link" onClick={() => go('priorities')}>View all</button>
+                  )}
+                </div>
+                {prioritiesFailed ? (
+                  <p className="muted">Priorities could not be loaded. Refresh the page to try again.</p>
+                ) : priorities === null ? (
+                  <p className="muted"><Spinner /> Ranking topics</p>
+                ) : priorities.length === 0 ? (
+                  <p className="muted">Add topics to your courses to see what to study first.</p>
+                ) : (
+                  <ul className="mini-list">
+                    {priorities.slice(0, 5).map((t) => (
+                      <li key={t.id}>
+                        <button type="button" className="mini-row" onClick={() => openCourse(t.courseId)}>
+                          <span className="mini-main">
+                            <span className="mini-title">{t.topicName}</span>
+                            <span className="mini-sub">{t.courseName}</span>
+                          </span>
+                          <PriorityBadge level={t.priority} score={t.priorityScore} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+
             <section className="split">
               <div className="panel readiness-panel">
                 <div className="panel-head">
@@ -1417,14 +1625,123 @@ function App() {
     )
   }
 
+  const renderProfile = () => {
+    const weeklyTotal = (studyHours || []).reduce((sum, h) => sum + (Number(h) || 0), 0)
+    return (
+      <>
+        <header className="page-head">
+          <div>
+            <p className="eyebrow">{isAdmin ? 'Administrator' : 'Student'} account</p>
+            <h1 className="page-title">Profile</h1>
+          </div>
+        </header>
+
+        <div className="profile-grid">
+          <form className="panel form" onSubmit={handleSaveProfile} noValidate>
+            <h2 className="panel-title">Details</h2>
+            {profileError && <Notice>{profileError}</Notice>}
+            {profileNotice && <Notice type="success">{profileNotice}</Notice>}
+            <div className="field">
+              <label htmlFor="profileName">Full name</label>
+              <input id="profileName" className="input" type="text" autoComplete="name" maxLength={LIMITS.nameMax} value={profileName} onChange={(e) => setProfileName(e.target.value)} required />
+            </div>
+            <div className="field">
+              <label htmlFor="profileEmail">Email</label>
+              <input id="profileEmail" className="input" type="email" value={currentUser.email} readOnly aria-describedby="profileEmailHint" />
+              <p id="profileEmailHint" className="hint">You sign in with this address, so it cannot be changed.</p>
+            </div>
+            <div className="field">
+              <label htmlFor="profileProgram">Degree program</label>
+              <select id="profileProgram" className="input" value={profileProgramSelect} onChange={(e) => setProfileProgramSelect(e.target.value)}>
+                {ACADEMIC_PROGRAMS.map((prog) => (
+                  <option key={prog} value={prog}>{prog === 'Other' ? 'Other, enter manually' : prog}</option>
+                ))}
+              </select>
+            </div>
+            {profileProgramSelect === 'Other' && (
+              <div className="field">
+                <label htmlFor="profileCustomProgram">Your program</label>
+                <input id="profileCustomProgram" className="input" type="text" autoComplete="off" maxLength={LIMITS.programMax} value={profileCustomProgram} onChange={(e) => setProfileCustomProgram(e.target.value)} required />
+              </div>
+            )}
+            {currentUser.createdAt && (
+              <p className="hint">Member since {formatTimestamp(currentUser.createdAt, { withTime: false })}</p>
+            )}
+            <div>
+              <button type="submit" className="btn btn-primary" disabled={profileSaving}>
+                {profileSaving ? <><Spinner /> Saving</> : 'Save details'}
+              </button>
+            </div>
+          </form>
+
+          <form className="panel form" onSubmit={handleSaveStudyHours} noValidate>
+            <div className="panel-head">
+              <h2 className="panel-title">Study hours</h2>
+              <span className="muted mono small num">{weeklyTotal} h a week</span>
+            </div>
+            <p className="hint">How long you can study on each day of a normal week, in whole or half hours.</p>
+            {hoursError && <Notice>{hoursError}</Notice>}
+            {hoursNotice && <Notice type="success">{hoursNotice}</Notice>}
+            {studyHours === null ? (
+              <p className="muted"><Spinner /> Loading study hours</p>
+            ) : (
+              <div className="hours">
+                {WEEKDAYS.map((day, i) => (
+                  <div key={day} className="hours-row">
+                    <label htmlFor={`hours-${i}`}>{day}</label>
+                    <span className="hours-input">
+                      <input
+                        id={`hours-${i}`}
+                        className="input num"
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        max={LIMITS.studyHoursDayMax}
+                        step="0.5"
+                        placeholder="0"
+                        value={studyHours[i]}
+                        onChange={(e) => setStudyHours(studyHours.map((h, j) => (j === i ? e.target.value : h)))}
+                      />
+                      <span className="muted small" aria-hidden="true">h</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div>
+              <button type="submit" className="btn btn-primary" disabled={hoursSaving || studyHours === null}>
+                {hoursSaving ? <><Spinner /> Saving</> : 'Save study hours'}
+              </button>
+            </div>
+          </form>
+        </div>
+      </>
+    )
+  }
+
   const renderSystem = () => (
     <>
       <header className="page-head">
         <div>
-          <p className="eyebrow">Connectivity checks</p>
+          <p className="eyebrow">Administrator</p>
           <h1 className="page-title">System status</h1>
         </div>
       </header>
+      {adminTotalsError && <Notice>{adminTotalsError}</Notice>}
+      <section className="stats" aria-label="System totals">
+        {[
+          ['Students', adminTotals?.students, `${adminTotals?.admins ?? '–'} with admin role`],
+          ['Courses', adminTotals?.courses, 'Across all accounts'],
+          ['Topics', adminTotals?.topics, 'Across all accounts'],
+          ['Signed in', adminTotals?.activeSessions, 'Unexpired sessions'],
+        ].map(([label, value, note]) => (
+          <div key={label} className="stat">
+            <span className="stat-label">{label}</span>
+            <span className="stat-value num">{value ?? '–'}</span>
+            <span className="stat-note">{note}</span>
+          </div>
+        ))}
+      </section>
       <div className="status-list">
         <div className="panel status-item">
           <div className="status-head">
@@ -1693,6 +2010,39 @@ function App() {
         ),
       })}
 
+      {historyTopic && renderModal({
+        open: true,
+        onClose: () => setHistoryTopic(null),
+        title: 'Readiness history',
+        subtitle: `${historyTopic.topicName} · ${historyTopic.courseName}`,
+        labelId: 'historyTitle',
+        children: historyError ? (
+          <Notice>{historyError}</Notice>
+        ) : history === null ? (
+          <p className="muted"><Spinner /> Loading history</p>
+        ) : history.length === 0 ? (
+          <p className="muted">No changes recorded yet. Every change to confidence or readiness is recorded from now on.</p>
+        ) : (
+          <ol className="history">
+            {[...history].reverse().map((h, i, list) => {
+              const before = list[i + 1]
+              return (
+                <li key={h.recordedAt + i} className="history-row">
+                  <span className="history-when num">{formatTimestamp(h.recordedAt)}</span>
+                  <span className="history-what">
+                    <Readiness status={h.readinessStatus} />
+                    <span className={before && before.confidence !== h.confidence ? 'history-conf changed' : 'history-conf'}>
+                      Confidence {h.confidence ? h.confidence.toLowerCase() : 'not set'}
+                    </span>
+                  </span>
+                </li>
+              )
+            })}
+          </ol>
+        ),
+        footer: <button type="button" className="btn btn-secondary" onClick={() => setHistoryTopic(null)}>Close</button>,
+      })}
+
       {topicToDelete && renderModal({
         open: deleteTopicModalOpen,
         busy: deleteTopicSubmitting,
@@ -1725,9 +2075,13 @@ function App() {
       { id: 'priorities', label: 'Priorities', icon: 'listOrdered', count: highPriorityCount },
       { id: 'courses', label: 'Courses', icon: 'book', count: totalCoursesCount },
       { id: 'attention', label: 'Needs attention', icon: 'flag', count: topicsNeedingAttention },
-      { id: 'system', label: 'System status', icon: 'activity' },
+      { id: 'profile', label: 'Profile', icon: 'user', open: openProfile },
+      ...(isAdmin ? [{ id: 'system', label: 'System status', icon: 'activity', open: openSystem }] : []),
     ]
-    const currentPage = page === 'course' && !activeCourse ? 'courses' : page
+    const currentPage =
+      page === 'course' && !activeCourse ? 'courses'
+        : page === 'system' && !isAdmin ? 'overview'
+          : page
 
     return (
       <div className="shell">
@@ -1746,7 +2100,7 @@ function App() {
                 type="button"
                 className={currentPage === item.id || (item.id === 'courses' && currentPage === 'course') ? 'nav-item active' : 'nav-item'}
                 aria-current={currentPage === item.id ? 'page' : undefined}
-                onClick={() => go(item.id)}
+                onClick={() => (item.open ? item.open() : go(item.id))}
               >
                 <Icon name={item.icon} />
                 <span className="nav-label">{item.label}</span>
@@ -1815,6 +2169,7 @@ function App() {
             {currentPage === 'course' && renderCourseDetail()}
             {currentPage === 'priorities' && renderPriorities()}
             {currentPage === 'attention' && renderAttention()}
+            {currentPage === 'profile' && renderProfile()}
             {currentPage === 'system' && renderSystem()}
           </main>
         </div>

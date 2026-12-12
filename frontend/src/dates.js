@@ -41,6 +41,10 @@ export function formatIsoDate(iso, { withYear = true } = {}) {
   return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(withYear && { year: 'numeric' }) })
 }
 
+// A stored timestamp (ISO 8601 with offset) in the reader's own time zone
+export const formatTimestamp = (iso, { withTime = true } = {}) =>
+  new Date(iso).toLocaleString(undefined, withTime ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' })
+
 export function describeCountdown(days) {
   if (days === null) return ''
   if (days === 0) return 'Today'

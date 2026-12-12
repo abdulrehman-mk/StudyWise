@@ -12,6 +12,7 @@ keep both files in sync when changing a rule.
 """
 
 import ipaddress
+import math
 import re
 import unicodedata
 from datetime import date, timedelta
@@ -29,9 +30,12 @@ COURSE_CODE_MIN, COURSE_CODE_MAX = 2, 20
 TOPIC_NAME_MIN, TOPIC_NAME_MAX = 2, 200
 QUERY_PARAM_MAX = 150
 EXAM_DATE_MAX_AHEAD = timedelta(days=730)  # two years: rejects typos like 2207
+STUDY_HOURS_DAY_MAX = 16  # leaves at least 8 hours a day for everything else
 PG_INT_MAX = 2_147_483_647  # PostgreSQL SERIAL / INTEGER upper bound
 
 # Confidence and importance share one three-level scale
+ALLOWED_ROLES = ("student", "admin")
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 ALLOWED_LEVELS = ("Low", "Medium", "High")
 ALLOWED_READINESS = (
     "Not Yet Assessed",
@@ -295,6 +299,29 @@ def validate_email_code(value):
     value = re.sub(r"\s+", "", value)
     if not EMAIL_CODE_REGEX.fullmatch(value):
         return None, "The code must be exactly 6 digits."
+    return value, None
+
+
+def validate_study_hours(value):
+    """Seven numbers, Monday first: 0 to 16 hours a day in half-hour steps."""
+    if not isinstance(value, list) or len(value) != len(WEEKDAYS):
+        return None, "Study hours must list all seven days, Monday to Sunday."
+    week = []
+    for day, hours in zip(WEEKDAYS, value):
+        # bool is a subclass of int, so reject it explicitly
+        if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not math.isfinite(hours):
+            return None, f"{day}: hours must be a number."
+        if not 0 <= hours <= STUDY_HOURS_DAY_MAX:
+            return None, f"{day}: hours must be between 0 and {STUDY_HOURS_DAY_MAX}."
+        if hours * 2 != int(hours * 2):
+            return None, f"{day}: use whole or half hours, such as 1.5."
+        week.append(float(hours))
+    return week, None
+
+
+def validate_role(value):
+    if value not in ALLOWED_ROLES:
+        return None, f"Role must be one of: {', '.join(ALLOWED_ROLES)}."
     return value, None
 
 

@@ -43,12 +43,25 @@ Every topic gets a score from 0 to 100 and a High, Medium or Low priority, with 
 
 ---
 
+## Accounts, Profile and Progress
+- **Email verification**: Sign-up and password reset both email a 6-digit code. Codes expire after 10 minutes, work once, allow 5 wrong attempts and are stored only as scrypt hashes. An account is created only after its code is confirmed.
+- **Profile**: Students view their details and change their name and degree program. The email address is the sign-in identity, so it cannot be changed.
+- **Study hours**: Hours available on each weekday, Monday to Sunday, from 0 to 16 in half-hour steps, with the weekly total.
+- **Readiness history**: Every change to a topic's confidence or readiness is recorded with its date and shown from the topic's history button.
+- **Dashboard**: Upcoming exams with countdowns and the top five priorities, next to readiness and topics needing attention.
+- **Admin role**: Accounts are students by default. Only admins see System status (account totals and connectivity checks); the API refuses these requests from students with 403.
+
+---
+
 ## Database Schema (Neon PostgreSQL)
-- **`students`**: User credentials with Werkzeug scrypt password hashing.
+- **`students`**: User credentials with Werkzeug scrypt password hashing and a `student` or `admin` role.
 - **`student_sessions`**: Active session tokens with expiration and cascade deletion.
 - **`courses`**: Courses per student, with an optional exam date (`ON DELETE CASCADE`).
 - **`topics`**: Topics per course with importance and confidence (`Low`, `Medium`, `High`) and a readiness status (`ON DELETE CASCADE`).
-- **`password_reset_tokens`** and **`password_reset_rate_limits`**: Hashed single-use reset tokens and request rate limiting.
+- **`topic_history`**: Dated confidence and readiness records per topic (`ON DELETE CASCADE`).
+- **`study_hours`**: Study hours per weekday per student.
+- **`email_codes`**: Pending sign-up and reset codes, hashed, with attempt counts and expiry.
+- **`password_reset_tokens`** and **`auth_rate_limits`**: Hashed single-use reset tokens and rate limits on emailed codes.
 
 ---
 
@@ -103,3 +116,10 @@ cd frontend
 npm run dev
 ```
 Open `http://localhost:5173` in your browser.
+
+### 4. Make an Account an Admin
+New accounts are students. To give one the admin role, run this in `backend`:
+```powershell
+flask --app app set-role student@university.edu admin
+```
+Use `student` in place of `admin` to remove the role again.

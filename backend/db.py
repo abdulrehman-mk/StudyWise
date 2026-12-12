@@ -213,6 +213,7 @@ def init_db():
                     email VARCHAR(255) UNIQUE NOT NULL,
                     password_hash VARCHAR(255) NOT NULL,
                     academic_program VARCHAR(255) NOT NULL,
+                    role VARCHAR(10) NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'admin')),
                     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
                 );
             """)
@@ -321,6 +322,37 @@ def init_db():
                 ALTER TABLE topics ADD COLUMN IF NOT EXISTS importance VARCHAR(10)
                 CHECK (importance IS NULL OR importance IN ('Low', 'Medium', 'High'));
             """)
+            cursor.execute("""
+                ALTER TABLE students ADD COLUMN IF NOT EXISTS role VARCHAR(10) NOT NULL DEFAULT 'student'
+                CHECK (role IN ('student', 'admin'));
+            """)
+
+            # 9. Hours a student can study on each weekday (0 = Monday). A missing
+            #    row means the day has not been set yet.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS study_hours (
+                    student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+                    weekday SMALLINT NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+                    hours NUMERIC(3, 1) NOT NULL
+                        CHECK (hours BETWEEN 0 AND 16 AND hours * 2 = TRUNC(hours * 2)),
+                    PRIMARY KEY (student_id, weekday)
+                );
+            """)
+
+            # 10. Every confidence or readiness value a topic has had, with its date
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS topic_history (
+                    id SERIAL PRIMARY KEY,
+                    topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+                    confidence VARCHAR(10),
+                    readiness_status VARCHAR(40) NOT NULL,
+                    recorded_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_topic_history_topic
+                ON topic_history(topic_id, recorded_at);
+            """)
         conn.commit()
     except Exception as e:
         if conn:
@@ -373,7 +405,7 @@ def find_student_by_email(email):
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, full_name, email, password_hash, academic_program, created_at "
+                "SELECT id, full_name, email, password_hash, academic_program, role, created_at "
                 "FROM students WHERE LOWER(email) = LOWER(%s);",
                 (email.strip(),)
             )
@@ -387,9 +419,105 @@ def find_student_by_id(student_id):
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, full_name, email, academic_program, created_at "
+                "SELECT id, full_name, email, academic_program, role, created_at "
                 "FROM students WHERE id = %s;",
                 (student_id,)
+            )
+            return cur.fetchone()
+    finally:
+        conn.close()
+
+def update_student_profile(student_id, full_name, academic_program):
+    """Change a student's name and program; returns the updated student."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE students SET full_name = %s, academic_program = %s
+                WHERE id = %s
+                RETURNING id, full_name, email, academic_program, role, created_at;
+                """,
+                (full_name, academic_program, student_id)
+            )
+            student = cur.fetchone()
+        conn.commit()
+        return student
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+def set_student_role(email, role):
+    """Give an account the student or admin role; returns False if no account uses the email."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE students SET role = %s WHERE LOWER(email) = LOWER(%s) RETURNING id;",
+                (role, email.strip())
+            )
+            updated = cur.fetchone() is not None
+        conn.commit()
+        return updated
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+def get_study_hours(student_id):
+    """Hours for each weekday, Monday first; None for a day not set yet."""
+    conn = get_db_connection(autocommit=True)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT weekday, hours FROM study_hours WHERE student_id = %s;",
+                (student_id,)
+            )
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+    week = [None] * 7
+    for r in rows:
+        week[r["weekday"]] = float(r["hours"])
+    return week
+
+def set_study_hours(student_id, week):
+    """Replace all seven days at once, so a week is never half saved."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.executemany(
+                """
+                INSERT INTO study_hours (student_id, weekday, hours)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (student_id, weekday) DO UPDATE SET hours = EXCLUDED.hours;
+                """,
+                [(student_id, day, hours) for day, hours in enumerate(week)]
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+def get_system_counts():
+    """Totals across all accounts, for the admin system page."""
+    conn = get_db_connection(autocommit=True)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    (SELECT COUNT(*) FROM students) AS students,
+                    (SELECT COUNT(*) FROM students WHERE role = 'admin') AS admins,
+                    (SELECT COUNT(*) FROM courses) AS courses,
+                    (SELECT COUNT(*) FROM topics) AS topics,
+                    (SELECT COUNT(*) FROM student_sessions WHERE expires_at > NOW()) AS active_sessions;
+                """
             )
             return cur.fetchone()
     finally:
@@ -428,7 +556,7 @@ def get_student_by_token(token):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT s.id, s.full_name, s.email, s.academic_program, s.created_at
+                SELECT s.id, s.full_name, s.email, s.academic_program, s.role, s.created_at
                 FROM student_sessions sess
                 JOIN students s ON sess.student_id = s.id
                 WHERE sess.token = %s AND sess.expires_at > NOW();
@@ -740,6 +868,11 @@ def create_topic(course_id, student_id, topic_name, confidence=None, importance=
                 (course_id, topic_name, confidence, importance, readiness_status)
             )
             topic = cur.fetchone()
+            # Keep a dated record of the self-assessment (FR-36)
+            cur.execute(
+                "INSERT INTO topic_history (topic_id, confidence, readiness_status) VALUES (%s, %s, %s);",
+                (topic["id"], confidence, readiness_status)
+            )
         conn.commit()
         return topic, None
     except Exception:
@@ -759,7 +892,7 @@ def update_topic(topic_id, student_id, topic_name, confidence=None, importance=N
             # 1. Verify topic exists and belongs to a course owned by student
             cur.execute(
                 """
-                SELECT t.id, t.course_id
+                SELECT t.id, t.course_id, t.confidence, t.readiness_status
                 FROM topics t
                 JOIN courses c ON t.course_id = c.id
                 WHERE t.id = %s AND c.student_id = %s;
@@ -794,11 +927,48 @@ def update_topic(topic_id, student_id, topic_name, confidence=None, importance=N
                 (topic_name, confidence, importance, readiness_status, topic_id)
             )
             topic = cur.fetchone()
+
+            # Only an actual change of confidence or readiness is history (FR-36)
+            if (existing["confidence"], existing["readiness_status"]) != (confidence, readiness_status):
+                cur.execute(
+                    "INSERT INTO topic_history (topic_id, confidence, readiness_status) VALUES (%s, %s, %s);",
+                    (topic_id, confidence, readiness_status)
+                )
         conn.commit()
         return topic, None
     except Exception:
         conn.rollback()
         raise
+    finally:
+        conn.close()
+
+def get_topic_history(topic_id, student_id):
+    """
+    Dated confidence and readiness records of a topic the student owns, oldest
+    first. Returns None when the topic is not theirs.
+    """
+    conn = get_db_connection(autocommit=True)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT t.id FROM topics t
+                JOIN courses c ON t.course_id = c.id
+                WHERE t.id = %s AND c.student_id = %s;
+                """,
+                (topic_id, student_id)
+            )
+            if not cur.fetchone():
+                return None
+            cur.execute(
+                """
+                SELECT confidence, readiness_status, recorded_at
+                FROM topic_history WHERE topic_id = %s
+                ORDER BY recorded_at, id;
+                """,
+                (topic_id,)
+            )
+            return cur.fetchall()
     finally:
         conn.close()
 
@@ -1009,7 +1179,7 @@ def complete_signup(email: str, code: str):
                 """
                 INSERT INTO students (full_name, email, password_hash, academic_program)
                 VALUES (%s, %s, %s, %s)
-                RETURNING id, full_name, email, academic_program, created_at;
+                RETURNING id, full_name, email, academic_program, role, created_at;
                 """,
                 (details["full_name"], email, details["password_hash"], details["academic_program"])
             )

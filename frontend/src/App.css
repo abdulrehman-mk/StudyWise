@@ -986,6 +986,57 @@ select.input {
   gap: 16px;
 }
 
+.split-even {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 16px;
+}
+
+/* Profile: details beside weekly study hours */
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.profile-grid .panel-head {
+  margin-bottom: 0;
+}
+
+.input[readonly] {
+  color: var(--text-2);
+  background: var(--raised);
+}
+
+.hours {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hours-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.hours-row label {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.hours-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hours-input .input {
+  width: 88px;
+  text-align: right;
+}
+
 .readiness-panel .rbar {
   margin-bottom: 20px;
 }
@@ -1192,7 +1243,8 @@ select.input {
 }
 .col-ready { width: 168px; }
 .col-course { width: 220px; }
-.col-actions { width: 88px; }
+/* Three 32px buttons, 2px apart, inside 16px cell padding */
+.col-actions { width: 132px; }
 
 .priority {
   display: inline-flex;
@@ -1257,6 +1309,57 @@ select.input {
 tr:hover .row-actions,
 .row-actions:focus-within {
   opacity: 1;
+}
+
+/* Readiness history, newest first */
+.history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.history-row {
+  display: grid;
+  grid-template-columns: 168px 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.history-row:last-child {
+  border-bottom: 0;
+}
+
+.history-when {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.history-what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.history-conf {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.history-conf.changed {
+  color: var(--text);
+  font-weight: 500;
+}
+
+@media (max-width: 560px) {
+  .history-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
 }
 
 /* Empty states */
@@ -1467,6 +1570,10 @@ tr:hover .row-actions,
 
 /* ---------- Responsive ---------- */
 @media (max-width: 1100px) {
+  .profile-grid {
+    grid-template-columns: 1fr;
+  }
+
   .split {
     grid-template-columns: minmax(0, 1fr);
   }

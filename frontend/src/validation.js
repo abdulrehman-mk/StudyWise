@@ -13,7 +13,8 @@ export const LIMITS = {
   courseNameMax: 150,
   courseCodeMax: 20,
   topicNameMax: 200,
-  examDateMaxAheadDays: 730
+  examDateMaxAheadDays: 730,
+  studyHoursDayMax: 16
 }
 
 const EMAIL_REGEX =
@@ -131,6 +132,22 @@ export function validateExamDate(raw, current = null) {
   if (days < 0) return fail('Exam date cannot be in the past.')
   if (days > LIMITS.examDateMaxAheadDays) return fail('Exam date must be within the next two years.')
   return ok(value)
+}
+
+// Study hours per weekday, Monday first: 0 to 16 in half-hour steps; a blank day counts as 0
+export const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+
+export function validateStudyHours(rawWeek) {
+  const week = []
+  for (const [i, raw] of rawWeek.entries()) {
+    const text = String(raw ?? '').trim()
+    const hours = text === '' ? 0 : Number(text)
+    if (!Number.isFinite(hours)) return fail(`${WEEKDAYS[i]}: hours must be a number.`)
+    if (hours < 0 || hours > LIMITS.studyHoursDayMax) return fail(`${WEEKDAYS[i]}: hours must be between 0 and ${LIMITS.studyHoursDayMax}.`)
+    if (!Number.isInteger(hours * 2)) return fail(`${WEEKDAYS[i]}: use whole or half hours, such as 1.5.`)
+    week.push(hours)
+  }
+  return ok(week)
 }
 
 export function validateLoginInput(email, password) {
