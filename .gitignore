@@ -28,3 +28,6 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 
+
+# Archives (source lives in git, not zip uploads)
+*.zip
