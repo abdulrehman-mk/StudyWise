@@ -495,7 +495,37 @@ select.input {
 .auth-card {
   width: 100%;
   max-width: 380px;
-  animation: rise 360ms var(--ease) both;
+}
+
+/* The heading, notices, form rows and links rise one after another */
+.auth-card > *,
+.auth-card .form > * {
+  animation: reveal 520ms var(--ease) backwards;
+}
+
+.auth-card > :nth-child(2) { animation-delay: 60ms; }
+.auth-card > :nth-child(3) { animation-delay: 120ms; }
+.auth-card > :nth-child(4) { animation-delay: 180ms; }
+.auth-card .form > :nth-child(1) { animation-delay: 120ms; }
+.auth-card .form > :nth-child(2) { animation-delay: 170ms; }
+.auth-card .form > :nth-child(3) { animation-delay: 220ms; }
+.auth-card .form > :nth-child(4) { animation-delay: 270ms; }
+.auth-card .form > :nth-child(5) { animation-delay: 320ms; }
+.auth-card .form > :nth-child(n + 6) { animation-delay: 370ms; }
+
+/* The main action lifts slightly under the pointer and settles when pressed */
+.auth-card .btn-primary {
+  transition: background-color var(--t-fast) var(--ease), transform var(--t-med) var(--ease), box-shadow var(--t-med) var(--ease);
+}
+
+.auth-card .btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-float);
+}
+
+.auth-card .btn-primary:active:not(:disabled) {
+  transform: translateY(0) scale(0.99);
+  box-shadow: none;
 }
 
 .auth-head {
@@ -550,6 +580,8 @@ select.input {
 }
 
 .auth-aside {
+  position: relative;
+  overflow: hidden;
   background: var(--bg-deep);
   border-left: 1px solid var(--line);
   display: flex;
@@ -557,10 +589,154 @@ select.input {
   padding: 64px;
 }
 
+/* Ruled lines and a margin rule, like the index card in the logo, fading out to the edges */
+.auth-aside::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, transparent 47px, var(--accent-soft) 47px, var(--accent-soft) 49px, transparent 49px),
+    repeating-linear-gradient(to bottom, transparent 0 31px, var(--line) 31px 32px);
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, #000 30%, transparent 100%);
+  animation: fade 1200ms var(--ease) backwards;
+  pointer-events: none;
+}
+
 .aside-inner {
+  position: relative;
   width: 100%;
   max-width: 560px;
   margin: 0 auto;
+}
+
+.reveal {
+  animation: reveal 640ms var(--ease) backwards;
+  animation-delay: var(--delay, 0ms);
+}
+
+.reveal-card {
+  animation: lift-in 820ms var(--ease) backwards;
+  animation-delay: var(--delay, 0ms);
+}
+
+/* Cards rise towards the pointer, the "lift" of a card picked up off the desk */
+.lift {
+  transition: transform 320ms var(--ease), box-shadow 320ms var(--ease);
+}
+
+.lift:hover {
+  transform: translateY(-6px);
+  box-shadow: var(--shadow-lift);
+}
+
+.grow-in .rbar-seg {
+  transform-origin: left center;
+  animation: grow 900ms var(--ease) backwards;
+  animation-delay: var(--delay, 0ms);
+}
+
+@keyframes reveal {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes lift-in {
+  from { opacity: 0; transform: translateY(32px) scale(0.97); box-shadow: none; }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes grow {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* A live "now" marker on the session in progress */
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 var(--accent-soft-strong); }
+  70% { box-shadow: 0 0 0 8px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+.showcase {
+  position: relative;
+  margin-top: 64px;
+}
+
+.showcase .preview {
+  margin-top: 0;
+  padding-bottom: 56px;
+  width: calc(100% - 48px);
+}
+
+/* Leave room under the exam card for the topic count */
+.showcase .preview > .preview-head {
+  padding-right: 120px;
+}
+
+.showcase-exam {
+  position: absolute;
+  top: -44px;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-float);
+}
+
+.countdown {
+  font-size: 32px;
+  line-height: 1;
+  font-weight: 500;
+  color: var(--accent-ink);
+}
+
+.countdown-unit {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.showcase-plan {
+  position: relative;
+  z-index: 1;
+  width: 360px;
+  max-width: 85%;
+  margin: -40px 0 0 auto;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-float);
+}
+
+.showcase-plan .preview-list {
+  margin-top: 4px;
+}
+
+.session-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  height: 40px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.now-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+
+.now-dot.live {
+  background: var(--accent);
+  animation: pulse 2s var(--ease) 2s infinite;
 }
 
 .aside-title {

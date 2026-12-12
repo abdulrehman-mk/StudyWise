@@ -2722,6 +2722,13 @@ function App() {
     { id: 4, topicName: 'Query optimization', confidence: 'Low', readinessStatus: 'Needs Revision' },
     { id: 5, topicName: 'Indexing with B+ trees', confidence: 'Medium', readinessStatus: 'Improving' },
   ]
+  const previewSessions = [
+    { id: 1, topicName: 'Transactions and ACID', hours: 1, priority: 'High', score: 82 },
+    { id: 2, topicName: 'Query optimization', hours: 1, priority: 'High', score: 74 },
+    { id: 3, topicName: 'Normalization to 3NF', hours: 0.5, priority: 'Medium', score: 51 },
+  ]
+  // Entrance delay for the nth element of a staggered sequence
+  const delay = (ms) => ({ '--delay': `${ms}ms` })
 
   return (
     <div className="auth">
@@ -2731,42 +2738,70 @@ function App() {
           <ThemeToggle theme={theme} onToggle={toggleTheme} />
         </header>
         <div className="auth-body">
-          <div className="auth-card">{renderAuthForm()}</div>
+          {/* Keyed by view so the entrance plays again when switching forms */}
+          <div className="auth-card" key={view}>{renderAuthForm()}</div>
         </div>
         <footer className="auth-foot muted">StudyWise · coursework and topic readiness for university students</footer>
       </section>
 
       <section className="auth-aside" aria-hidden="true">
         <div className="aside-inner">
-          <h2 className="aside-title">See which topics need work before the exam does</h2>
-          <p className="aside-sub">
-            List your courses, break them into topics, and rate your confidence and readiness for each one.
+          <h2 className="aside-title reveal" style={delay(80)}>See which topics need work before the exam does</h2>
+          <p className="aside-sub reveal" style={delay(180)}>
+            List your courses, rate each topic, and StudyWise ranks what to study and plans it into your week.
           </p>
 
-          <div className="preview">
-            <div className="preview-head">
-              <div>
-                <p className="mono muted small">CS301</p>
-                <p className="preview-title">Database Systems</p>
+          <div className="showcase">
+            <div className="preview lift reveal-card" style={delay(300)}>
+              <div className="preview-head">
+                <div>
+                  <p className="mono muted small">CS301</p>
+                  <p className="preview-title">Database Systems</p>
+                </div>
+                <span className="muted mono small">5 topics</span>
               </div>
-              <span className="muted mono small">5 topics</span>
+              <div className="grow-in" style={delay(620)}>
+                <ReadinessBar topics={previewTopics} size="md" />
+              </div>
+              <ul className="preview-list">
+                {previewTopics.map((t, i) => (
+                  <li key={t.id} className="preview-row reveal" style={delay(700 + i * 70)}>
+                    <span className="preview-topic">{t.topicName}</span>
+                    <ConfidenceTicks level={t.confidence} />
+                    <Readiness status={t.readinessStatus} />
+                  </li>
+                ))}
+              </ul>
             </div>
-            <ReadinessBar topics={previewTopics} size="md" />
-            <ul className="preview-list">
-              {previewTopics.map((t) => (
-                <li key={t.id} className="preview-row">
-                  <span className="preview-topic">{t.topicName}</span>
-                  <ConfidenceTicks level={t.confidence} />
-                  <Readiness status={t.readinessStatus} />
-                </li>
-              ))}
-            </ul>
+
+            <div className="showcase-exam lift reveal-card" style={delay(1000)}>
+              <span className="mono muted small">Next exam</span>
+              <span className="countdown num">9 <span className="countdown-unit">days</span></span>
+              <span className="muted small">Database Systems</span>
+            </div>
+
+            <div className="showcase-plan lift reveal-card" style={delay(1150)}>
+              <div className="preview-head">
+                <p className="preview-title">Today</p>
+                <span className="muted mono small">2.5 of 3 h</span>
+              </div>
+              <ul className="preview-list">
+                {previewSessions.map((sess, i) => (
+                  <li key={sess.id} className="session-row reveal" style={delay(1400 + i * 90)}>
+                    <span className={i === 0 ? 'now-dot live' : 'now-dot'} />
+                    <span className="preview-topic">{sess.topicName}</span>
+                    <span className="num muted small">{sess.hours} h</span>
+                    <PriorityBadge level={sess.priority} score={sess.score} />
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
 
           <ul className="aside-points">
-            <li><span className="point-key">Program-aware</span> Course suggestions based on your degree program</li>
-            <li><span className="point-key">Topic by topic</span> Confidence and readiness for every topic you study</li>
-            <li><span className="point-key">One place</span> All your courses and progress in a single workspace</li>
+            <li className="reveal" style={delay(1700)}><span className="point-key">Ranked</span> Every topic gets a priority you can explain</li>
+            <li className="reveal" style={delay(1780)}><span className="point-key">Planned</span> Sessions fitted to your study hours before each exam</li>
+            <li className="reveal" style={delay(1860)}><span className="point-key">Tracked</span> Confidence and readiness history for every topic</li>
           </ul>
         </div>
       </section>
