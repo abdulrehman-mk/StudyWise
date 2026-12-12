@@ -10,6 +10,11 @@ backend_dir = Path(__file__).resolve().parent
 if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 
+# The rate-limit tests simulate client IPs via X-Forwarded-For, which the app
+# only honours behind a trusted proxy.
+import os
+os.environ["TRUST_PROXY"] = "true"
+
 from app import app
 from db import (
     get_db_connection,
@@ -33,8 +38,8 @@ def run_tests():
 
     run_id = secrets.token_hex(4)
     test_email = f"test.reset.{run_id}@university.edu"
-    test_password_initial = "InitialPassword123"
-    test_password_updated = "NewStrongPassword456"
+    test_password_initial = "InitialPassword123!"
+    test_password_updated = "NewStrongPassword456!"
     test_student_name = "Reset Test Student"
     test_program = "BS Computer Science"
 
@@ -309,8 +314,8 @@ def run_tests():
     # 4d. Token cannot be reused (marked as used)
     res_reuse = client.post("/api/auth/reset-password", json={
         "token": valid_raw_token,
-        "password": "AnotherNewPassword789",
-        "confirmPassword": "AnotherNewPassword789"
+        "password": "AnotherNewPassword789!",
+        "confirmPassword": "AnotherNewPassword789!"
     })
     results["Reusing Same Token Blocked"] = (
         res_reuse.status_code == 400 and 

@@ -18,7 +18,7 @@ def run_tests():
     results = {}
 
     test_email = "ayesha.test@university.edu"
-    test_password = "SecurePassword123"
+    test_password = "SecurePassword123!"
     test_name = "Ayesha Khan"
     test_program = "BS Computer Science"
 

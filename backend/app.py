@@ -1,6 +1,5 @@
 import os
 import sys
-import re
 from pathlib import Path
 import secrets
 from datetime import datetime, timezone, timedelta
@@ -46,6 +45,25 @@ from email_service import (
     send_password_reset_email
 )
 
+from validators import (
+    validate_full_name,
+    validate_email,
+    validate_new_password,
+    validate_login_password,
+    validate_academic_program,
+    validate_course_name,
+    validate_course_code,
+    validate_topic_name,
+    validate_confidence,
+    validate_readiness,
+    validate_reset_token,
+    require_string,
+    is_valid_session_token,
+    is_valid_db_id,
+    clean_query_param,
+    clean_ip,
+)
+
 from catalog import (
     COMMON_PROGRAMS,
     get_suggested_courses_for_program,
@@ -56,6 +74,17 @@ from catalog import (
 load_dotenv(dotenv_path=backend_dir / ".env")
 
 app = Flask(__name__)
+
+# Reject oversized request bodies early (all payloads here are small JSON forms)
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
+
+# Only trust X-Forwarded-For when explicitly running behind a reverse proxy;
+# otherwise any client could spoof it to bypass the IP rate limit.
+TRUST_PROXY = os.getenv("TRUST_PROXY", "false").strip().lower() in ("1", "true", "yes")
+
+# Pre-computed hash used to equalise login timing for unknown emails,
+# so response time does not reveal whether an account exists.
+_DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(16))
 
 # Restrict CORS to Vite React development server origins
 ALLOWED_ORIGINS = [
@@ -76,8 +105,73 @@ try:
 except Exception as e:
     print(f"Warning: Database init could not run at start: {e}")
 
-# Email validation regex pattern
-EMAIL_REGEX = re.compile(r"^[\w\.-]+@[\w\.-]+\.\w+$")
+@app.after_request
+def set_security_headers(response):
+    """Baseline security headers for every API response."""
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+# JSON error responses instead of Flask's default HTML pages
+@app.errorhandler(400)
+def handle_bad_request(e):
+    return jsonify({"error": "Bad request."}), 400
+
+@app.errorhandler(404)
+def handle_not_found(e):
+    return jsonify({"error": "Resource not found."}), 404
+
+@app.errorhandler(405)
+def handle_method_not_allowed(e):
+    return jsonify({"error": "Method not allowed."}), 405
+
+@app.errorhandler(413)
+def handle_payload_too_large(e):
+    return jsonify({"error": "Request body is too large."}), 413
+
+@app.errorhandler(500)
+def handle_server_error(e):
+    return jsonify({"error": "An unexpected server error occurred."}), 500
+
+def get_json_body():
+    """
+    Parse the request body as a JSON object.
+    Returns (dict, error_response). An empty body is treated as {} so that
+    field-level validation can report which fields are missing.
+    """
+    if not request.get_data(cache=True):
+        return {}, None
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return None, (jsonify({"error": "Request body must be a valid JSON object."}), 400)
+    return data, None
+
+def read_fields(data, spec):
+    """
+    Read several string fields at once. ``spec`` is a list of
+    (json_key, label, required). Returns (values_dict, error_response).
+    """
+    values = {}
+    for key, label, required in spec:
+        value, err = require_string(data, key, label, required)
+        if err:
+            return None, (jsonify({"error": err}), 400)
+        values[key] = value
+    return values, None
+
+def bad_request(message):
+    return jsonify({"error": message}), 400
+
+def get_client_ip():
+    """Client IP, honouring X-Forwarded-For only when TRUST_PROXY is enabled."""
+    if TRUST_PROXY:
+        forwarded_for = request.headers.get("X-Forwarded-For", "")
+        candidate = clean_ip(forwarded_for.split(",")[0]) if forwarded_for else None
+        if candidate:
+            return candidate
+    return clean_ip(request.remote_addr) or "127.0.0.1"
 
 # Helper to extract and validate the authenticated student from Bearer token
 def get_current_student():
@@ -85,6 +179,9 @@ def get_current_student():
     if not auth_header or not auth_header.startswith("Bearer "):
         return None, None
     token = auth_header.split(" ", 1)[1].strip()
+    # Reject malformed tokens without touching the database
+    if not is_valid_session_token(token):
+        return None, None
     student = get_student_by_token(token)
     return student, token
 
@@ -111,35 +208,39 @@ def db_check():
 @app.route("/api/auth/register", methods=["POST"])
 def register():
     """Register a new student account."""
-    data = request.get_json(silent=True) or {}
+    data, err = get_json_body()
+    if err:
+        return err
+    fields, err = read_fields(data, [
+        ("fullName", "Full name", True),
+        ("email", "Email address", True),
+        ("password", "Password", True),
+        ("confirmPassword", "Confirm password", True),
+        ("academicProgram", "Academic program", True),
+    ])
+    if err:
+        return err
 
-    full_name = str(data.get("fullName", "")).strip()
-    email = str(data.get("email", "")).strip().lower()
-    password = str(data.get("password", ""))
-    confirm_password = str(data.get("confirmPassword", ""))
-    academic_program = str(data.get("academicProgram", "")).strip()
+    # 1. Validate and normalise every field
+    full_name, msg = validate_full_name(fields["fullName"])
+    if msg:
+        return bad_request(msg)
 
-    # 1. Validate required fields
-    if not full_name:
-        return jsonify({"error": "Full name is required."}), 400
-    if len(full_name) < 2 or len(full_name) > 100:
-        return jsonify({"error": "Full name must be between 2 and 100 characters."}), 400
+    email, msg = validate_email(fields["email"])
+    if msg:
+        return bad_request(msg)
 
-    if not email:
-        return jsonify({"error": "Email address is required."}), 400
-    if not EMAIL_REGEX.match(email):
-        return jsonify({"error": "Please provide a valid email address (e.g., student@university.edu)."}), 400
+    if not (fields["academicProgram"] or "").strip():
+        return bad_request("Please select or enter your academic program.")
+    academic_program, msg = validate_academic_program(fields["academicProgram"])
+    if msg:
+        return bad_request(msg)
 
-    if not academic_program:
-        return jsonify({"error": "Please select or enter your academic program."}), 400
-
-    if not password:
-        return jsonify({"error": "Password is required."}), 400
-    if len(password) < 8:
-        return jsonify({"error": "Password must be at least 8 characters long."}), 400
-
-    if password != confirm_password:
-        return jsonify({"error": "Password and confirmation password do not match."}), 400
+    password, msg = validate_new_password(
+        fields["password"], fields["confirmPassword"], email=email, full_name=full_name
+    )
+    if msg:
+        return bad_request(msg)
 
     # 2. Check for duplicate email
     try:
@@ -177,18 +278,34 @@ def register():
 @app.route("/api/auth/login", methods=["POST"])
 def login():
     """Authenticate student and return a secure session token."""
-    data = request.get_json(silent=True) or {}
+    data, err = get_json_body()
+    if err:
+        return err
+    fields, err = read_fields(data, [
+        ("email", "Email address", True),
+        ("password", "Password", True),
+    ])
+    if err:
+        return err
 
-    email = str(data.get("email", "")).strip().lower()
-    password = str(data.get("password", ""))
+    raw_email = (fields["email"] or "").strip()
+    if not raw_email or not fields["password"]:
+        return bad_request("Both email and password are required.")
 
-    if not email or not password:
-        return jsonify({"error": "Both email and password are required."}), 400
+    email, msg = validate_email(raw_email)
+    if msg:
+        return bad_request(msg)
+
+    password, msg = validate_login_password(fields["password"])
+    if msg:
+        return jsonify({"error": msg}), 401
 
     try:
         student = find_student_by_email(email)
         if not student:
-            # Generic error message to prevent email enumeration
+            # Burn the same hashing time as a real check, then return the
+            # generic message, so neither timing nor text reveals the account.
+            check_password_hash(_DUMMY_PASSWORD_HASH, password)
             return jsonify({"error": "Invalid email or password."}), 401
 
         # Verify password hash
@@ -266,20 +383,18 @@ def forgot_password():
          with exact 15-minute expiration, and deliver reset email.
       4. Always return generic response to prevent account enumeration.
     """
-    data = request.get_json(silent=True) or {}
-    email = str(data.get("email", "")).strip().lower()
+    data, err = get_json_body()
+    if err:
+        return err
+    fields, err = read_fields(data, [("email", "Email address", True)])
+    if err:
+        return err
 
-    if not email:
-        return jsonify({"error": "Email address is required."}), 400
-    if not EMAIL_REGEX.match(email):
-        return jsonify({"error": "Please provide a valid email address."}), 400
+    email, msg = validate_email(fields["email"])
+    if msg:
+        return bad_request(msg)
 
-    # Extract client IP address (supporting reverse proxy X-Forwarded-For)
-    forwarded_for = request.headers.get("X-Forwarded-For")
-    if forwarded_for:
-        client_ip = forwarded_for.split(",")[0].strip()
-    else:
-        client_ip = (request.remote_addr or "127.0.0.1").strip()
+    client_ip = get_client_ip()
 
     try:
         # Check and persistently record rate limits
@@ -329,13 +444,18 @@ def verify_reset_token():
     Verify whether a reset token is valid, unexpired (15 mins), and unused.
     """
     if request.method == "POST":
-        data = request.get_json(silent=True) or {}
-        token = str(data.get("token", "")).strip()
+        data, err = get_json_body()
+        if err:
+            return err
+        raw_token, msg = require_string(data, "token", "Token")
+        if msg:
+            return jsonify({"error": msg, "valid": False}), 400
     else:
-        token = str(request.args.get("token", "")).strip()
+        raw_token = request.args.get("token", "")
 
-    if not token:
-        return jsonify({"error": "Password reset token is required.", "valid": False}), 400
+    token, msg = validate_reset_token(raw_token)
+    if msg:
+        return jsonify({"error": msg, "valid": False}), 400
 
     try:
         token_hash = hash_token(token)
@@ -376,19 +496,26 @@ def reset_password():
       - Invalidates all other reset tokens for this student
       - Invalidates all active login sessions
     """
-    data = request.get_json(silent=True) or {}
-    token = str(data.get("token", "")).strip()
-    password = str(data.get("password", ""))
-    confirm_password = str(data.get("confirmPassword", ""))
+    data, err = get_json_body()
+    if err:
+        return err
+    fields, err = read_fields(data, [
+        ("token", "Token", True),
+        ("password", "New password", True),
+        ("confirmPassword", "Confirm password", True),
+    ])
+    if err:
+        return err
 
-    if not token:
-        return jsonify({"error": "Password reset token is required."}), 400
-    if not password:
-        return jsonify({"error": "New password is required."}), 400
-    if len(password) < 8:
-        return jsonify({"error": "Password must be at least 8 characters long."}), 400
-    if password != confirm_password:
-        return jsonify({"error": "Password and confirmation password do not match."}), 400
+    token, msg = validate_reset_token(fields["token"])
+    if msg:
+        return bad_request(msg)
+
+    password, msg = validate_new_password(
+        fields["password"], fields["confirmPassword"], label="New password"
+    )
+    if msg:
+        return bad_request(msg)
 
     try:
         token_hash = hash_token(token)
@@ -407,16 +534,6 @@ def reset_password():
         print(f"Error resetting password: {e}")
         return jsonify({"error": "A server error occurred while resetting your password."}), 500
 
-# Valid confidence and readiness choices
-ALLOWED_CONFIDENCE = {None, "", "Low", "Medium", "High"}
-ALLOWED_READINESS = {
-    "Not Yet Assessed",
-    "Needs Practice",
-    "Improving",
-    "Currently Performing Well",
-    "Needs Revision"
-}
-
 # --- Suggestions Endpoints ---
 
 @app.route("/api/suggestions/programs", methods=["GET"])
@@ -433,7 +550,7 @@ def list_course_suggestions():
     Retrieve suggested courses based on a degree program.
     If 'program' query parameter is omitted, defaults to the authenticated student's program.
     """
-    program = request.args.get("program")
+    program = clean_query_param(request.args.get("program"))
     if not program:
         student, _ = get_current_student()
         if student:
@@ -449,7 +566,7 @@ def list_course_suggestions():
 @app.route("/api/suggestions/topics", methods=["GET"])
 def list_topic_suggestions():
     """Retrieve suggested topics based on a course name."""
-    course_name = request.args.get("course", "")
+    course_name = clean_query_param(request.args.get("course", ""))
     suggestions = get_suggested_topics_for_course(course_name)
     return jsonify({
         "success": True,
@@ -505,22 +622,28 @@ def add_course():
     if not student:
         return jsonify({"error": "Authentication required. Please log in."}), 401
 
-    data = request.get_json(silent=True) or {}
-    course_name = str(data.get("courseName", "")).strip()
-    course_code = str(data.get("courseCode", "")).strip() or None
+    data, err = get_json_body()
+    if err:
+        return err
+    fields, err = read_fields(data, [
+        ("courseName", "Course Name", True),
+        ("courseCode", "Course Code", False),
+    ])
+    if err:
+        return err
 
-    if not course_name:
-        return jsonify({"error": "Course Name is required."}), 400
-    if len(course_name) > 150:
-        return jsonify({"error": "Course Name must not exceed 150 characters."}), 400
-    if course_code and len(course_code) > 50:
-        return jsonify({"error": "Course Code must not exceed 50 characters."}), 400
-
-    # Prevent duplicate course names for the same student
-    if course_exists_for_student(student["id"], course_name):
-        return jsonify({"error": "You already have a course with this name."}), 400
+    course_name, msg = validate_course_name(fields["courseName"])
+    if msg:
+        return bad_request(msg)
+    course_code, msg = validate_course_code(fields["courseCode"])
+    if msg:
+        return bad_request(msg)
 
     try:
+        # Prevent duplicate course names for the same student
+        if course_exists_for_student(student["id"], course_name):
+            return jsonify({"error": "You already have a course with this name."}), 400
+
         course = create_course(
             student_id=student["id"],
             course_name=course_name,
@@ -548,23 +671,31 @@ def edit_course(course_id):
     student, _ = get_current_student()
     if not student:
         return jsonify({"error": "Authentication required. Please log in."}), 401
+    if not is_valid_db_id(course_id):
+        return jsonify({"error": "Course not found or access denied."}), 404
 
-    data = request.get_json(silent=True) or {}
-    course_name = str(data.get("courseName", "")).strip()
-    course_code = str(data.get("courseCode", "")).strip() or None
+    data, err = get_json_body()
+    if err:
+        return err
+    fields, err = read_fields(data, [
+        ("courseName", "Course Name", True),
+        ("courseCode", "Course Code", False),
+    ])
+    if err:
+        return err
 
-    if not course_name:
-        return jsonify({"error": "Course Name is required."}), 400
-    if len(course_name) > 150:
-        return jsonify({"error": "Course Name must not exceed 150 characters."}), 400
-    if course_code and len(course_code) > 50:
-        return jsonify({"error": "Course Code must not exceed 50 characters."}), 400
-
-    # Prevent duplicate course names for the same student
-    if course_exists_for_student(student["id"], course_name, exclude_id=course_id):
-        return jsonify({"error": "You already have a course with this name."}), 400
+    course_name, msg = validate_course_name(fields["courseName"])
+    if msg:
+        return bad_request(msg)
+    course_code, msg = validate_course_code(fields["courseCode"])
+    if msg:
+        return bad_request(msg)
 
     try:
+        # Prevent duplicate course names for the same student
+        if course_exists_for_student(student["id"], course_name, exclude_id=course_id):
+            return jsonify({"error": "You already have a course with this name."}), 400
+
         updated_course = update_course(
             course_id=course_id,
             student_id=student["id"],
@@ -608,6 +739,8 @@ def remove_course(course_id):
     student, _ = get_current_student()
     if not student:
         return jsonify({"error": "Authentication required. Please log in."}), 401
+    if not is_valid_db_id(course_id):
+        return jsonify({"error": "Course not found or access denied."}), 404
 
     try:
         deleted = delete_course(course_id=course_id, student_id=student["id"])
@@ -630,6 +763,8 @@ def list_topics(course_id):
     student, _ = get_current_student()
     if not student:
         return jsonify({"error": "Authentication required. Please log in."}), 401
+    if not is_valid_db_id(course_id):
+        return jsonify({"error": "Course not found or access denied."}), 404
 
     try:
         topics = get_course_topics(course_id, student["id"])
@@ -661,24 +796,25 @@ def add_topic(course_id):
     student, _ = get_current_student()
     if not student:
         return jsonify({"error": "Authentication required. Please log in."}), 401
+    if not is_valid_db_id(course_id):
+        return jsonify({"error": "Course not found or access denied."}), 404
 
-    data = request.get_json(silent=True) or {}
-    topic_name = str(data.get("topicName", "")).strip()
-    raw_confidence = data.get("confidence")
-    confidence = str(raw_confidence).strip() if raw_confidence not in (None, "") else None
-    readiness_status = str(data.get("readinessStatus", "Not Yet Assessed")).strip() or "Not Yet Assessed"
+    data, err = get_json_body()
+    if err:
+        return err
+    fields, err = read_fields(data, [("topicName", "Topic Name", True)])
+    if err:
+        return err
 
-    # Validations
-    if not topic_name:
-        return jsonify({"error": "Topic Name is required."}), 400
-    if len(topic_name) > 200:
-        return jsonify({"error": "Topic Name must not exceed 200 characters."}), 400
-
-    if confidence not in ALLOWED_CONFIDENCE:
-        return jsonify({"error": "Invalid confidence value. Allowed: Low, Medium, High, or null."}), 400
-
-    if readiness_status not in ALLOWED_READINESS:
-        return jsonify({"error": "Invalid readiness status."}), 400
+    topic_name, msg = validate_topic_name(fields["topicName"])
+    if msg:
+        return bad_request(msg)
+    confidence, msg = validate_confidence(data.get("confidence"))
+    if msg:
+        return bad_request(msg)
+    readiness_status, msg = validate_readiness(data.get("readinessStatus"))
+    if msg:
+        return bad_request(msg)
 
     try:
         topic, error_msg = create_topic(
@@ -714,23 +850,25 @@ def edit_topic(topic_id):
     student, _ = get_current_student()
     if not student:
         return jsonify({"error": "Authentication required. Please log in."}), 401
+    if not is_valid_db_id(topic_id):
+        return jsonify({"error": "Topic not found or access denied."}), 404
 
-    data = request.get_json(silent=True) or {}
-    topic_name = str(data.get("topicName", "")).strip()
-    raw_confidence = data.get("confidence")
-    confidence = str(raw_confidence).strip() if raw_confidence not in (None, "") else None
-    readiness_status = str(data.get("readinessStatus", "Not Yet Assessed")).strip() or "Not Yet Assessed"
+    data, err = get_json_body()
+    if err:
+        return err
+    fields, err = read_fields(data, [("topicName", "Topic Name", True)])
+    if err:
+        return err
 
-    if not topic_name:
-        return jsonify({"error": "Topic Name is required."}), 400
-    if len(topic_name) > 200:
-        return jsonify({"error": "Topic Name must not exceed 200 characters."}), 400
-
-    if confidence not in ALLOWED_CONFIDENCE:
-        return jsonify({"error": "Invalid confidence value. Allowed: Low, Medium, High, or null."}), 400
-
-    if readiness_status not in ALLOWED_READINESS:
-        return jsonify({"error": "Invalid readiness status."}), 400
+    topic_name, msg = validate_topic_name(fields["topicName"])
+    if msg:
+        return bad_request(msg)
+    confidence, msg = validate_confidence(data.get("confidence"))
+    if msg:
+        return bad_request(msg)
+    readiness_status, msg = validate_readiness(data.get("readinessStatus"))
+    if msg:
+        return bad_request(msg)
 
     try:
         topic, error_msg = update_topic(
@@ -766,6 +904,8 @@ def remove_topic(topic_id):
     student, _ = get_current_student()
     if not student:
         return jsonify({"error": "Authentication required. Please log in."}), 401
+    if not is_valid_db_id(topic_id):
+        return jsonify({"error": "Topic not found or access denied."}), 404
 
     try:
         deleted = delete_topic(topic_id=topic_id, student_id=student["id"])
@@ -781,6 +921,14 @@ def remove_topic(topic_id):
         return jsonify({"error": "Failed to delete topic."}), 500
 
 if __name__ == "__main__":
-    port = int(os.getenv("PORT", 5000))
+    try:
+        port = int(os.getenv("PORT", "5000"))
+        if not 1 <= port <= 65535:
+            raise ValueError
+    except ValueError:
+        print("Warning: invalid PORT value, falling back to 5000")
+        port = 5000
+    # Never enable the Werkzeug debugger unless explicitly requested
+    debug = os.getenv("FLASK_DEBUG", "false").strip().lower() in ("1", "true", "yes")
     print(f"Starting StudyWise Backend on http://127.0.0.1:{port}")
-    app.run(host="127.0.0.1", port=port, debug=True)
+    app.run(host="127.0.0.1", port=port, debug=debug)

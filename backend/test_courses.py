@@ -19,7 +19,7 @@ def run_course_tests():
 
     student_a_email = "student.a@university.edu"
     student_b_email = "student.b@university.edu"
-    test_password = "SecurePassword123"
+    test_password = "SecurePassword123!"
 
     # Pre-test cleanup: ensure test accounts do not pre-exist
     try:

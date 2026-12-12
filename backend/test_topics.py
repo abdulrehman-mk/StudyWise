@@ -18,7 +18,7 @@ def run_tests():
 
     student_a_email = "student.topic.a@university.edu"
     student_b_email = "student.topic.b@university.edu"
-    test_password = "SecurePassword123"
+    test_password = "SecurePassword123!"
 
     # Pre-test cleanup
     try:
