@@ -68,6 +68,8 @@ RESET_TOKEN_REGEX = re.compile(r"^[A-Za-z0-9_\-]{32,128}$")
 ISO_DATE_REGEX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # ASCII digits only: Python's \d would also accept digits from other scripts
 EMAIL_CODE_REGEX = re.compile(r"^[0-9]{6}$")
+# YouTube video IDs are 11 characters of URL-safe base64
+VIDEO_ID_REGEX = re.compile(r"^[A-Za-z0-9_-]{11}$")
 # Characters never allowed in free-text fields (HTML/script injection markers)
 FORBIDDEN_TEXT_CHARS = re.compile(r"[<>{}\\`$]")
 
@@ -317,6 +319,12 @@ def validate_study_hours(value):
             return None, f"{day}: use whole or half hours, such as 1.5."
         week.append(float(hours))
     return week, None
+
+
+def validate_video_id(value):
+    if not isinstance(value, str) or not VIDEO_ID_REGEX.fullmatch(value):
+        return None, "That is not a valid YouTube video."
+    return value, None
 
 
 def validate_role(value):

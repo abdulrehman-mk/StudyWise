@@ -25,6 +25,12 @@ from db import (
     set_study_hours,
     get_system_counts,
     get_topic_history,
+    get_topic_context,
+    get_cached_videos,
+    store_cached_videos,
+    get_topic_resources,
+    save_topic_resource,
+    delete_topic_resource,
     create_session,
     get_student_by_token,
     delete_session,
@@ -74,6 +80,7 @@ from validators import (
     validate_email_code,
     validate_study_hours,
     validate_role,
+    validate_video_id,
     require_string,
     is_valid_session_token,
     is_valid_db_id,
@@ -82,6 +89,8 @@ from validators import (
 )
 
 from priority import rank_topics
+from planner import build_plan
+from youtube_service import YouTubeError, build_query, is_youtube_configured, search_videos
 
 from catalog import (
     COMMON_PROGRAMS,
@@ -106,6 +115,11 @@ SIGNUP_CODE_LIMITS = (5, 10)
 RESET_CODE_LIMITS = (3, 5)
 CODE_VALID_MINUTES = int(EMAIL_CODE_TTL.total_seconds() // 60)
 RESET_TOKEN_TTL = timedelta(minutes=15)
+
+# YouTube searches: results are reused for a week, and a student may run
+# this many new searches an hour (per account, per IP address)
+VIDEO_CACHE_TTL = timedelta(days=7)
+VIDEO_SEARCH_LIMITS = (20, 40)
 
 # Pre-computed hash used to equalise login timing for unknown emails,
 # so response time does not reveal whether an account exists.
@@ -985,6 +999,46 @@ def list_priorities():
         print(f"Error calculating priorities: {e}")
         return jsonify({"error": "Failed to calculate priorities."}), 500
 
+@app.route("/api/plan", methods=["GET"])
+def study_plan():
+    """Day-by-day study sessions from priorities, exam dates and study hours (FR-45 to FR-47)."""
+    student, err = require_student()
+    if err:
+        return err
+    try:
+        plan = build_plan(get_courses_with_topics(student["id"]), get_study_hours(student["id"]))
+        return jsonify({
+            "success": True,
+            "start": _iso(plan["start"]),
+            "end": _iso(plan["end"]),
+            "neededHours": plan["needed"],
+            "scheduledHours": plan["scheduled"],
+            "warnings": plan["warnings"],
+            "courses": [{
+                "courseId": t["course"]["id"],
+                "courseName": t["course"]["course_name"],
+                "examDate": _iso(t["course"]["exam_date"]),
+                "neededHours": t["needed"],
+                "scheduledHours": t["scheduled"],
+            } for t in plan["courses"]],
+            "days": [{
+                "date": _iso(d["date"]),
+                "availableHours": d["available"],
+                "sessions": [{
+                    "topicId": sess["topic"]["id"],
+                    "topicName": sess["topic"]["topic_name"],
+                    "courseId": sess["course"]["id"],
+                    "courseName": sess["course"]["course_name"],
+                    "hours": sess["hours"],
+                    "priority": sess["priority"],
+                    "priorityScore": sess["score"],
+                } for sess in d["sessions"]],
+            } for d in plan["days"]],
+        }), 200
+    except Exception as e:
+        print(f"Error building study plan: {e}")
+        return jsonify({"error": "Failed to build your study plan."}), 500
+
 # --- Phase 4 Topics Endpoints ---
 
 @app.route("/api/courses/<int:course_id>/topics", methods=["GET"])
@@ -1132,6 +1186,104 @@ def topic_history(topic_id):
     except Exception as e:
         print(f"Error loading topic history: {e}")
         return jsonify({"error": "Failed to load topic history."}), 500
+
+# --- YouTube resources (FR-52 to FR-57) ---
+
+def serialize_resource(r):
+    return {
+        "videoId": r["video_id"],
+        "title": r["title"],
+        "channelTitle": r["channel_title"],
+        "savedAt": _iso(r["saved_at"]),
+    }
+
+def owned_topic(topic_id):
+    """(student, topic context, None) for the signed-in owner, otherwise an error response."""
+    student, err = require_student()
+    if err:
+        return None, None, err
+    topic = get_topic_context(topic_id, student["id"]) if is_valid_db_id(topic_id) else None
+    if not topic:
+        return None, None, (jsonify({"error": "Topic not found or access denied."}), 404)
+    return student, topic, None
+
+@app.route("/api/topics/<int:topic_id>/videos", methods=["GET"])
+def topic_videos(topic_id):
+    """
+    Suggested YouTube videos for a topic, plus the ones the student saved.
+    Saved videos are returned even when the search itself fails (searchError).
+    """
+    student, topic, err = owned_topic(topic_id)
+    if err:
+        return err
+    try:
+        saved = [serialize_resource(r) for r in get_topic_resources(topic_id)]
+        if not is_youtube_configured():
+            return jsonify({"configured": False, "videos": [], "saved": saved}), 200
+
+        query = build_query(topic["topic_name"], topic["course_name"])
+        videos, search_error = get_cached_videos(query, VIDEO_CACHE_TTL), None
+        if videos is None:
+            allowed, retry_minutes, _ = record_and_check_rate_limit(
+                "videos", student["email"], get_client_ip(), *VIDEO_SEARCH_LIMITS
+            )
+            if not allowed:
+                search_error = f"Too many new video searches. Try again in {retry_minutes} minutes."
+            else:
+                try:
+                    videos = search_videos(query)
+                    store_cached_videos(query, videos)
+                except YouTubeError as e:
+                    search_error = str(e)
+        return jsonify({
+            "configured": True,
+            "videos": videos or [],
+            "saved": saved,
+            "searchError": search_error,
+        }), 200
+    except Exception as e:
+        print(f"Error loading topic videos: {e}")
+        return jsonify({"error": "Failed to load videos for this topic."}), 500
+
+@app.route("/api/topics/<int:topic_id>/resources", methods=["POST"])
+def save_resource(topic_id):
+    """Save one of the topic's suggested videos. Only videos from its search results can be saved."""
+    _, topic, err = owned_topic(topic_id)
+    if err:
+        return err
+    data, err = get_json_body()
+    if err:
+        return err
+    video_id, msg = validate_video_id(data.get("videoId"))
+    if msg:
+        return bad_request(msg)
+    try:
+        # Title and channel come from YouTube's own results, never from the request
+        suggested = get_cached_videos(build_query(topic["topic_name"], topic["course_name"]), VIDEO_CACHE_TTL) or []
+        video = next((v for v in suggested if v["videoId"] == video_id), None)
+        if not video:
+            return bad_request("This video is not among the topic's suggestions. Reload the videos and try again.")
+        save_topic_resource(topic_id, video)
+        return jsonify({"success": True, "saved": [serialize_resource(r) for r in get_topic_resources(topic_id)]}), 201
+    except Exception as e:
+        print(f"Error saving resource: {e}")
+        return jsonify({"error": "Failed to save the video."}), 500
+
+@app.route("/api/topics/<int:topic_id>/resources/<video_id>", methods=["DELETE"])
+def remove_resource(topic_id, video_id):
+    _, _, err = owned_topic(topic_id)
+    if err:
+        return err
+    video_id, msg = validate_video_id(video_id)
+    if msg:
+        return bad_request(msg)
+    try:
+        if not delete_topic_resource(topic_id, video_id):
+            return jsonify({"error": "That video is not saved to this topic."}), 404
+        return jsonify({"success": True, "saved": [serialize_resource(r) for r in get_topic_resources(topic_id)]}), 200
+    except Exception as e:
+        print(f"Error removing resource: {e}")
+        return jsonify({"error": "Failed to remove the video."}), 500
 
 @app.route("/api/topics/<int:topic_id>", methods=["DELETE"])
 def remove_topic(topic_id):

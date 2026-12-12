@@ -43,6 +43,33 @@ Every topic gets a score from 0 to 100 and a High, Medium or Low priority, with 
 
 ---
 
+## Study Plan
+`backend/planner.py` turns priorities, exam dates and study hours into day-by-day sessions, rebuilt on every request. Its rules sit in one configuration block at the top of the file.
+
+- **Hours each topic needs**: from readiness (Needs Practice 4, Needs Revision 3, Improving 2, Not Yet Assessed 2, Performing Well 1), scaled by importance (High x1.5, Medium x1, Low x0.5) and rounded to half hours.
+- **Each day** is filled up to that weekday's study hours, taking topics in priority order as of that day, so topics climb as their exam comes closer.
+- **Sessions** are at most 1 hour per topic per day, to spread revision out. A topic that would otherwise run out of days before its exam gets catch-up sessions of up to 2 hours.
+- **Nothing is planned on or after a course's exam day**, and courses whose exam has passed are left out.
+- **Warnings** name every course whose topics do not fit before its exam, and say when no study hours are set.
+- The plan covers at least 14 days, or up to the last exam, at most 90 days.
+
+---
+
+## YouTube Resources
+Each topic has a Videos button with suggested YouTube videos and the ones the student saved.
+
+- Searches use the YouTube Data API v3 with `YOUTUBE_API_KEY` from `backend/.env`. The API is free with a quota of 10,000 units a day, and one search costs 100 units.
+- Results are cached in the database for 7 days per search, so reopening a topic costs nothing. New searches are limited to 20 an hour per student.
+- Only videos from a topic's own search results can be saved, and their title and channel are taken from YouTube's response, not from the browser.
+- Without a key the feature stays off: saved videos still show, and suggestions explain how to turn it on.
+
+To get a key, open https://console.cloud.google.com, create a project, enable **YouTube Data API v3** under APIs & Services > Library, then create an **API key** under Credentials and paste it into `backend/.env`:
+```env
+YOUTUBE_API_KEY=your-key
+```
+
+---
+
 ## Accounts, Profile and Progress
 - **Email verification**: Sign-up and password reset both email a 6-digit code. Codes expire after 10 minutes, work once, allow 5 wrong attempts and are stored only as scrypt hashes. An account is created only after its code is confirmed.
 - **Profile**: Students view their details and change their name and degree program. The email address is the sign-in identity, so it cannot be changed.
@@ -60,6 +87,8 @@ Every topic gets a score from 0 to 100 and a High, Medium or Low priority, with 
 - **`topics`**: Topics per course with importance and confidence (`Low`, `Medium`, `High`) and a readiness status (`ON DELETE CASCADE`).
 - **`topic_history`**: Dated confidence and readiness records per topic (`ON DELETE CASCADE`).
 - **`study_hours`**: Study hours per weekday per student.
+- **`topic_resources`**: Videos saved to a topic (`ON DELETE CASCADE`).
+- **`video_search_cache`**: YouTube search results per query, kept 7 days.
 - **`email_codes`**: Pending sign-up and reset codes, hashed, with attempt counts and expiry.
 - **`password_reset_tokens`** and **`auth_rate_limits`**: Hashed single-use reset tokens and rate limits on emailed codes.
 
@@ -73,8 +102,10 @@ StudyWise/
 │   ├── db.py              # PostgreSQL schema, connection pool and parameterized queries
 │   ├── validators.py      # Server-side input validation for every endpoint
 │   ├── priority.py        # Explainable topic prioritization and its configuration
+│   ├── planner.py         # Day-by-day study plan from priorities and study hours
+│   ├── youtube_service.py # YouTube Data API search for topic videos
 │   ├── catalog.py         # Curated programs, courses and topics for suggestions
-│   ├── email_service.py   # SMTP delivery for password reset emails
+│   ├── email_service.py   # SMTP delivery of sign-up and password reset codes
 │   ├── requirements.txt   # Backend dependencies
 │   └── .env.example       # Environment variable template (.env itself is git-ignored)
 ├── frontend/

@@ -353,6 +353,29 @@ def init_db():
                 CREATE INDEX IF NOT EXISTS idx_topic_history_topic
                 ON topic_history(topic_id, recorded_at);
             """)
+
+            # 11. YouTube search results, shared by query, so repeat visits do
+            #     not spend the API's daily quota
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS video_search_cache (
+                    query VARCHAR(400) PRIMARY KEY,
+                    videos JSONB NOT NULL,
+                    fetched_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+            """)
+
+            # 12. Videos a student saved to a topic
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS topic_resources (
+                    id SERIAL PRIMARY KEY,
+                    topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+                    video_id VARCHAR(11) NOT NULL,
+                    title VARCHAR(300) NOT NULL,
+                    channel_title VARCHAR(200) NOT NULL DEFAULT '',
+                    saved_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE (topic_id, video_id)
+                );
+            """)
         conn.commit()
     except Exception as e:
         if conn:
@@ -972,6 +995,111 @@ def get_topic_history(topic_id, student_id):
     finally:
         conn.close()
 
+def get_topic_context(topic_id, student_id):
+    """The topic's name and its course's name, or None when the topic is not the student's."""
+    conn = get_db_connection(autocommit=True)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT t.id, t.topic_name, c.course_name
+                FROM topics t
+                JOIN courses c ON t.course_id = c.id
+                WHERE t.id = %s AND c.student_id = %s;
+                """,
+                (topic_id, student_id)
+            )
+            return cur.fetchone()
+    finally:
+        conn.close()
+
+def get_cached_videos(query, max_age):
+    """Cached results for a search no older than ``max_age`` (timedelta), or None."""
+    conn = get_db_connection(autocommit=True)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT videos FROM video_search_cache WHERE query = %s AND fetched_at > NOW() - %s;",
+                (query, max_age)
+            )
+            row = cur.fetchone()
+            return row["videos"] if row else None
+    finally:
+        conn.close()
+
+def store_cached_videos(query, videos):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO video_search_cache (query, videos, fetched_at)
+                VALUES (%s, %s, NOW())
+                ON CONFLICT (query) DO UPDATE SET videos = EXCLUDED.videos, fetched_at = NOW();
+                """,
+                (query, Json(videos))
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+def get_topic_resources(topic_id):
+    """Saved videos of a topic, newest first. Check ownership before calling."""
+    conn = get_db_connection(autocommit=True)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT video_id, title, channel_title, saved_at
+                FROM topic_resources WHERE topic_id = %s
+                ORDER BY saved_at DESC, id DESC;
+                """,
+                (topic_id,)
+            )
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+def save_topic_resource(topic_id, video):
+    """Save a video to a topic; saving it twice keeps the first."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO topic_resources (topic_id, video_id, title, channel_title)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (topic_id, video_id) DO NOTHING;
+                """,
+                (topic_id, video["videoId"], video["title"][:300], video["channelTitle"][:200])
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+def delete_topic_resource(topic_id, video_id):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM topic_resources WHERE topic_id = %s AND video_id = %s RETURNING id;",
+                (topic_id, video_id)
+            )
+            deleted = cur.fetchone() is not None
+        conn.commit()
+        return deleted
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
 def delete_topic(topic_id, student_id):
     """
     Delete a topic after verifying ownership through its course.
@@ -1010,8 +1138,8 @@ def hash_identifier(value: str) -> str:
 
 def record_and_check_rate_limit(action: str, email: str, ip_address: str, email_limit: int, ip_limit: int):
     """
-    Persistent, concurrency-safe rolling one-hour limit for an emailed-code action
-    ("signup" or "reset"), counted separately per email address and per IP.
+    Persistent, concurrency-safe rolling one-hour limit for an action
+    ("signup", "reset" or "videos"), counted separately per email address and per IP.
     Records the request when it is allowed.
     Returns (allowed: bool, retry_after_minutes: int, message: str).
     """

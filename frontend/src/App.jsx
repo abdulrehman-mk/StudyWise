@@ -28,9 +28,12 @@ import {
   PasswordChecklist
 } from './ui'
 import { readinessCounts } from './readiness'
-import { addDaysIso, daysUntil, describeCountdown, formatIsoDate, formatTimestamp, todayIso } from './dates'
+import { addDaysIso, daysUntil, describeCountdown, formatIsoDate, formatTimestamp, parseIsoDate, todayIso } from './dates'
 
 const BACKEND_URL = 'http://localhost:5000'
+
+// Link to a YouTube video by its (already validated) ID
+const youtubeUrl = (videoId) => `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`
 
 // Authorization header for the signed-in student's session
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('studywise_token')}` })
@@ -75,7 +78,7 @@ function App() {
   // Theme: 'light' | 'dark', remembered per browser (index.html applies it before paint)
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
 
-  // Dashboard navigation: 'overview' | 'priorities' | 'courses' | 'course' | 'attention' | 'profile' | 'system' (admins only)
+  // Dashboard navigation: 'overview' | 'priorities' | 'plan' | 'courses' | 'course' | 'attention' | 'profile' | 'system' (admins only)
   const [page, setPage] = useState('overview')
   const [activeCourseId, setActiveCourseId] = useState(null)
   const [navOpen, setNavOpen] = useState(false)
@@ -179,6 +182,18 @@ function App() {
   const [prioritiesFailed, setPrioritiesFailed] = useState(false)
   const [priorityCourseFilter, setPriorityCourseFilter] = useState('all')
 
+  // Study plan from the server: null until loaded; rebuilt when courses or study hours change
+  const [plan, setPlan] = useState(null)
+  const [planFailed, setPlanFailed] = useState(false)
+  const [planRevision, setPlanRevision] = useState(0)
+  const [showAllPlanDays, setShowAllPlanDays] = useState(false)
+
+  // Videos modal: the topic shown, its suggestions and saved videos (null while loading)
+  const [videoTopic, setVideoTopic] = useState(null)
+  const [videoData, setVideoData] = useState(null)
+  const [videoError, setVideoError] = useState('')
+  const [videoBusyId, setVideoBusyId] = useState(null)
+
   // Readiness history modal: the topic shown, and its records (null while loading)
   const [historyTopic, setHistoryTopic] = useState(null)
   const [history, setHistory] = useState(null)
@@ -249,6 +264,7 @@ function App() {
     setCourses([])
     setCoursesLoading(true)
     setPriorities(null)
+    setPlan(null)
     setPage('overview')
     setActiveCourseId(null)
     setLoginSuccessMessage('You have signed out.')
@@ -301,6 +317,23 @@ function App() {
     // A newer change supersedes an in-flight request
     return () => controller.abort()
   }, [courses, userId])
+
+  // The plan depends on courses, topics and study hours, so it reloads after any of them change
+  useEffect(() => {
+    const token = localStorage.getItem('studywise_token')
+    if (!userId || !token) return
+    const controller = new AbortController()
+    fetch(`${BACKEND_URL}/api/plan`, { headers: authHeaders(), signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((data) => {
+        setPlan(data)
+        setPlanFailed(false)
+      })
+      .catch((err) => {
+        if (err.name !== 'AbortError') setPlanFailed(true)
+      })
+    return () => controller.abort()
+  }, [courses, userId, planRevision])
 
   // Fetch Program-based Course Suggestions
   const fetchCourseSuggestions = async (program) => {
@@ -842,6 +875,43 @@ function App() {
     }
   }
 
+  const handleOpenVideos = async (course, topic) => {
+    setVideoTopic({ ...topic, courseName: course.courseName })
+    setVideoData(null)
+    setVideoError('')
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/topics/${topic.id}/videos`, { headers: authHeaders() })
+      const data = await response.json()
+      if (response.ok) setVideoData(data)
+      else setVideoError(data.error || 'Videos could not be loaded.')
+    } catch {
+      setVideoError('Unable to connect to the server. Please try again.')
+    }
+  }
+
+  // Save a suggested video to the topic, or remove a saved one
+  const handleVideo = async (videoId, action) => {
+    setVideoBusyId(videoId)
+    setVideoError('')
+    try {
+      const base = `${BACKEND_URL}/api/topics/${videoTopic.id}/resources`
+      const response = action === 'save'
+        ? await fetch(base, {
+          method: 'POST',
+          headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ videoId })
+        })
+        : await fetch(`${base}/${encodeURIComponent(videoId)}`, { method: 'DELETE', headers: authHeaders() })
+      const data = await response.json()
+      if (!response.ok) setVideoError(data.error || 'That change could not be saved.')
+      else setVideoData((current) => ({ ...current, saved: data.saved }))
+    } catch {
+      setVideoError('Unable to connect to the server. Please try again.')
+    } finally {
+      setVideoBusyId(null)
+    }
+  }
+
   const handleOpenDeleteTopicModal = (course, topic) => {
     setActiveCourseForTopic(course)
     setTopicToDelete(topic)
@@ -1017,6 +1087,7 @@ function App() {
     .filter((c) => c.examDate && daysUntil(c.examDate) >= 0)
     .sort((x, y) => x.examDate.localeCompare(y.examDate))
   const isAdmin = currentUser?.role === 'admin'
+  const todaySessions = plan?.days.find((d) => d.date === todayIso())?.sessions || []
 
   const initials = (name) =>
     (name || '')
@@ -1120,6 +1191,7 @@ function App() {
       } else {
         setStudyHours(data.studyHours.map(String))
         setHoursNotice('Study hours saved.')
+        setPlanRevision((r) => r + 1)
       }
     } catch {
       setHoursError('Unable to connect to the server. Please try again.')
@@ -1190,6 +1262,9 @@ function App() {
 
   const renderTopicActions = (course, topic) => (
     <div className="row-actions">
+      <button type="button" className="icon-btn" onClick={(e) => { e.stopPropagation(); handleOpenVideos(course, topic) }} aria-label={`Videos for ${topic.topicName}`} title="Videos">
+        <Icon name="video" />
+      </button>
       <button type="button" className="icon-btn" onClick={(e) => { e.stopPropagation(); handleOpenHistory(course, topic) }} aria-label={`Readiness history of ${topic.topicName}`} title="History">
         <Icon name="history" />
       </button>
@@ -1260,6 +1335,24 @@ function App() {
           renderNoCourses()
         ) : (
           <>
+            <section className="panel today-panel">
+              <div className="panel-head">
+                <h2 className="panel-title">Today's sessions</h2>
+                <button type="button" className="link" onClick={() => go('plan')}>Open plan</button>
+              </div>
+              {planFailed && !plan ? (
+                <p className="muted">The plan could not be built. Refresh the page to try again.</p>
+              ) : !plan ? (
+                <p className="muted"><Spinner /> Building your plan</p>
+              ) : todaySessions.length > 0 ? (
+                renderSessions(todaySessions)
+              ) : plan.warnings.length > 0 && plan.scheduledHours === 0 ? (
+                <p className="muted">{plan.warnings[0]}</p>
+              ) : (
+                <p className="muted">Nothing planned for today. Your next sessions are on the study plan.</p>
+              )}
+            </section>
+
             <section className="split split-even">
               <div className="panel">
                 <div className="panel-head">
@@ -1719,6 +1812,123 @@ function App() {
     )
   }
 
+  const describeDay = (iso) => {
+    const days = daysUntil(iso)
+    if (days === 0) return 'Today'
+    if (days === 1) return 'Tomorrow'
+    return parseIsoDate(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
+  }
+
+  const renderSessions = (sessions) => (
+    <ul className="mini-list">
+      {sessions.map((s) => (
+        <li key={s.topicId}>
+          <button type="button" className="mini-row" onClick={() => openCourse(s.courseId)}>
+            <span className="mini-main">
+              <span className="mini-title">{s.topicName}</span>
+              <span className="mini-sub">{s.courseName}</span>
+            </span>
+            <span className="session-meta">
+              <span className="num">{s.hours} h</span>
+              <PriorityBadge level={s.priority} />
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+
+  const renderPlan = () => {
+    const examsOn = (iso) => courses.filter((c) => c.examDate === iso)
+    const shownDays = plan ? (showAllPlanDays ? plan.days : plan.days.slice(0, 14)) : []
+    const weekly = plan ? plan.days.slice(0, 7).reduce((sum, d) => sum + d.availableHours, 0) : 0
+    const sessionCount = plan ? plan.days.reduce((sum, d) => sum + d.sessions.length, 0) : 0
+
+    let body
+    if (planFailed && !plan) {
+      body = <Notice>Your study plan could not be built. Refresh the page to try again.</Notice>
+    } else if (!plan) {
+      body = <div className="panel loading-panel"><Spinner /> Building your plan</div>
+    } else if (plan.neededHours === 0) {
+      body = (
+        <div className="empty">
+          <h3>Nothing to plan yet</h3>
+          <p>Add topics to your courses and set exam dates, then the plan fills your study hours with them.</p>
+          <button type="button" className="btn btn-primary" onClick={() => go('courses')}>Go to courses</button>
+        </div>
+      )
+    } else {
+      body = (
+        <>
+          {plan.warnings.map((w) => <Notice key={w} type="warning">{w}</Notice>)}
+          <section className="stats" aria-label="Plan summary">
+            <div className="stat">
+              <span className="stat-label">Planned</span>
+              <span className="stat-value num">{plan.scheduledHours} h</span>
+              <span className="stat-note">Of {plan.neededHours} h your topics need</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">Sessions</span>
+              <span className="stat-value num">{sessionCount}</span>
+              <span className="stat-note">Up to 1 h per topic a day, 2 h to catch up</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">Study time</span>
+              <span className="stat-value num">{weekly} h</span>
+              <span className="stat-note">A week, from your profile</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">Courses</span>
+              <span className="stat-value num">{plan.courses.length}</span>
+              <span className="stat-note">With topics to study</span>
+            </div>
+          </section>
+
+          <ol className="plan-days">
+            {shownDays.map((d) => {
+              const exams = examsOn(d.date)
+              const used = d.sessions.reduce((sum, s) => sum + s.hours, 0)
+              return (
+                <li key={d.date} className="panel plan-day">
+                  <div className="panel-head">
+                    <h2 className="panel-title">
+                      {describeDay(d.date)}
+                      {exams.map((c) => <span key={c.id} className="exam-chip">Exam · {c.courseName}</span>)}
+                    </h2>
+                    <span className="muted mono small num">{used} of {d.availableHours} h</span>
+                  </div>
+                  {d.sessions.length > 0 ? renderSessions(d.sessions) : (
+                    <p className="muted small">{d.availableHours === 0 ? 'No study time on this day.' : 'Nothing left to plan for this day.'}</p>
+                  )}
+                </li>
+              )
+            })}
+          </ol>
+          {plan.days.length > 14 && (
+            <button type="button" className="btn btn-secondary" onClick={() => setShowAllPlanDays(!showAllPlanDays)}>
+              {showAllPlanDays ? 'Show the next 14 days' : `Show all ${plan.days.length} days`}
+            </button>
+          )}
+        </>
+      )
+    }
+
+    return (
+      <>
+        <header className="page-head">
+          <div>
+            <p className="eyebrow">{plan ? `${formatIsoDate(plan.start)} to ${formatIsoDate(plan.end)}` : 'Day by day'}</p>
+            <h1 className="page-title">Study plan</h1>
+          </div>
+          <button type="button" className="btn btn-secondary" onClick={openProfile}>
+            <Icon name="calendar" /> Study hours
+          </button>
+        </header>
+        {body}
+      </>
+    )
+  }
+
   const renderSystem = () => (
     <>
       <header className="page-head">
@@ -1784,7 +1994,7 @@ function App() {
   // ---------------------------------------------------------------------------
   // Modals
   // ---------------------------------------------------------------------------
-  const renderModal = ({ open, busy, onClose, title, subtitle, children, footer, onSubmit, labelId }) => {
+  const renderModal = ({ open, busy, onClose, title, subtitle, children, footer, onSubmit, labelId, wide = false }) => {
     if (!open) return null
     const body = (
       <>
@@ -1804,7 +2014,7 @@ function App() {
     return (
       <div className="overlay" onMouseDown={() => !busy && onClose()}>
         <div
-          className="modal"
+          className={wide ? 'modal modal-wide' : 'modal'}
           role="dialog"
           aria-modal="true"
           aria-labelledby={labelId}
@@ -2010,6 +2220,76 @@ function App() {
         ),
       })}
 
+      {videoTopic && renderModal({
+        open: true,
+        wide: true,
+        onClose: () => setVideoTopic(null),
+        title: 'Videos',
+        subtitle: `${videoTopic.topicName} · ${videoTopic.courseName}`,
+        labelId: 'videosTitle',
+        children: (
+          <>
+            {videoError && <Notice>{videoError}</Notice>}
+            {videoData === null && !videoError ? (
+              <p className="muted"><Spinner /> Finding videos</p>
+            ) : videoData && (
+              <>
+                <section>
+                  <h3 className="video-heading">Saved</h3>
+                  {videoData.saved.length === 0 ? (
+                    <p className="muted small">Nothing saved yet. Save a video below to keep it with this topic.</p>
+                  ) : (
+                    <ul className="saved-videos">
+                      {videoData.saved.map((v) => (
+                        <li key={v.videoId} className="saved-video">
+                          <span className="mini-main">
+                            <a className="video-link" href={youtubeUrl(v.videoId)} target="_blank" rel="noopener noreferrer">{v.title}</a>
+                            <span className="mini-sub">{v.channelTitle}</span>
+                          </span>
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleVideo(v.videoId, 'remove')} disabled={videoBusyId === v.videoId}>
+                            Remove
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                <section>
+                  <h3 className="video-heading">Suggested on YouTube</h3>
+                  {videoData.searchError ? (
+                    <Notice type="warning">{videoData.searchError}</Notice>
+                  ) : !videoData.configured ? (
+                    <p className="muted small">Suggestions are off on this server. Add a YouTube Data API key as YOUTUBE_API_KEY in backend/.env to turn them on.</p>
+                  ) : videoData.videos.length === 0 ? (
+                    <p className="muted small">YouTube found no videos for this topic.</p>
+                  ) : (
+                    <ul className="video-grid">
+                      {videoData.videos.map((v) => {
+                        const saved = videoData.saved.some((s) => s.videoId === v.videoId)
+                        return (
+                          <li key={v.videoId} className="video-card">
+                            <a href={youtubeUrl(v.videoId)} target="_blank" rel="noopener noreferrer" className="video-thumb" tabIndex={-1} aria-hidden="true">
+                              {v.thumbnailUrl && <img src={v.thumbnailUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />}
+                            </a>
+                            <a className="video-link" href={youtubeUrl(v.videoId)} target="_blank" rel="noopener noreferrer">{v.title}</a>
+                            <span className="mini-sub">{v.channelTitle}</span>
+                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleVideo(v.videoId, 'save')} disabled={saved || videoBusyId === v.videoId}>
+                              {saved ? 'Saved' : 'Save'}
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </section>
+              </>
+            )}
+          </>
+        ),
+        footer: <button type="button" className="btn btn-secondary" onClick={() => setVideoTopic(null)}>Close</button>,
+      })}
+
       {historyTopic && renderModal({
         open: true,
         onClose: () => setHistoryTopic(null),
@@ -2073,6 +2353,7 @@ function App() {
     const navItems = [
       { id: 'overview', label: 'Overview', icon: 'overview' },
       { id: 'priorities', label: 'Priorities', icon: 'listOrdered', count: highPriorityCount },
+      { id: 'plan', label: 'Study plan', icon: 'calendar', count: todaySessions.length },
       { id: 'courses', label: 'Courses', icon: 'book', count: totalCoursesCount },
       { id: 'attention', label: 'Needs attention', icon: 'flag', count: topicsNeedingAttention },
       { id: 'profile', label: 'Profile', icon: 'user', open: openProfile },
@@ -2168,6 +2449,7 @@ function App() {
             {currentPage === 'courses' && renderCourses()}
             {currentPage === 'course' && renderCourseDetail()}
             {currentPage === 'priorities' && renderPriorities()}
+            {currentPage === 'plan' && renderPlan()}
             {currentPage === 'attention' && renderAttention()}
             {currentPage === 'profile' && renderProfile()}
             {currentPage === 'system' && renderSystem()}

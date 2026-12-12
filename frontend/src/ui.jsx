@@ -12,6 +12,7 @@ const ICONS = {
   history: <><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l4 2" /></>,
   user: <><circle cx="12" cy="8" r="4" /><path d="M20 21a8 8 0 0 0-16 0" /></>,
   calendar: <><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4" /><path d="M8 2v4" /><path d="M3 10h18" /></>,
+  video: <><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" /><rect x="2" y="6" width="14" height="12" rx="2" /></>,
   plus: <><path d="M5 12h14" /><path d="M12 5v14" /></>,
   pencil: <><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /><path d="m15 5 4 4" /></>,
   trash: <><path d="M3 6h18" /><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /></>,
@@ -133,7 +134,7 @@ export function ReadinessBar({ topics, size = 'sm' }) {
 export function Notice({ type = 'error', children }) {
   return (
     <div className={`notice notice-${type}`} role={type === 'error' ? 'alert' : 'status'}>
-      <Icon name={type === 'error' ? 'alert' : 'check'} />
+      <Icon name={type === 'success' ? 'check' : 'alert'} />
       <span>{children}</span>
     </div>
   )
