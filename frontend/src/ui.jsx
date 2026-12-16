@@ -27,6 +27,19 @@ const ICONS = {
   check: <><path d="M20 6 9 17l-5-5" /></>,
   chevronRight: <><path d="m9 18 6-6-6-6" /></>,
   chevronLeft: <><path d="m15 18-6-6 6-6" /></>,
+  chevronDown: <><path d="m6 9 6 6 6-6" /></>,
+  arrowRight: <><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></>,
+  search: <><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></>,
+  play: <><polygon points="6 3 20 12 6 21 6 3" /></>,
+  pause: <><rect x="14" y="4" width="4" height="16" rx="1" /><rect x="6" y="4" width="4" height="16" rx="1" /></>,
+  rotate: <><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></>,
+  sparkles: <><path d="M9.94 14.06 4 20" /><path d="M12 3v3" /><path d="M12 18v3" /><path d="M3 12h3" /><path d="M18 12h3" /><path d="m5.6 5.6 2.1 2.1" /><path d="m16.3 16.3 2.1 2.1" /><path d="m18.4 5.6-2.1 2.1" /></>,
+  target: <><circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="2" /></>,
+  clock: <><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></>,
+  grid: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /></>,
+  home: <><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V21h14V9.5" /></>,
+  library: <><path d="m16 6 4 14" /><path d="M12 6v14" /><path d="M8 8v12" /><path d="M4 4v16" /></>,
+  quiz: <><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></>,
 }
 
 export function Icon({ name, size = 16 }) {
@@ -37,7 +50,7 @@ export function Icon({ name, size = 16 }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -48,15 +61,11 @@ export function Icon({ name, size = 16 }) {
   )
 }
 
-// Flat mark: a ruled index card with one tick, the product's signature detail
-export function Wordmark() {
+// Brand mark: a forest-green rounded tile with the initial
+export function Wordmark({ light = false }) {
   return (
-    <span className="wordmark">
-      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-        <rect x="1.5" y="3.5" width="17" height="13" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        <line x1="5" y1="8" x2="15" y2="8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" opacity="0.45" />
-        <line x1="5" y1="12" x2="10" y2="12" stroke="var(--accent-ink)" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
+    <span className={light ? 'wordmark light' : 'wordmark'}>
+      <span className="wordmark-tile" aria-hidden="true">S</span>
       <span>StudyWise</span>
     </span>
   )
@@ -80,7 +89,7 @@ export function ThemeToggle({ theme, onToggle }) {
 export function Readiness({ status }) {
   const meta = readinessMeta(status)
   return (
-    <span className="readiness">
+    <span className={`readiness tone-bg-${meta.tone}`}>
       <span className={`dot tone-${meta.tone}`} aria-hidden="true" />
       {meta.short}
     </span>
@@ -105,9 +114,9 @@ export function ConfidenceTicks({ level }) {
 // Study priority with its score out of 100, so the ranking can be checked
 export function PriorityBadge({ level, score }) {
   return (
-    <span className="priority" title={`Priority score ${score} of 100`}>
-      <span className={`priority-level priority-${level.toLowerCase()}`}>{level}</span>
-      <span className="num muted small">{score}</span>
+    <span className={`priority priority-${level.toLowerCase()}`} title={score != null ? `Priority score ${score} of 100` : `${level} priority`}>
+      {level}
+      {score != null && <span className="priority-score num">{score}</span>}
     </span>
   )
 }
@@ -134,7 +143,7 @@ export function ReadinessBar({ topics, size = 'sm' }) {
 export function Notice({ type = 'error', children }) {
   return (
     <div className={`notice notice-${type}`} role={type === 'error' ? 'alert' : 'status'}>
-      <Icon name={type === 'success' ? 'check' : 'alert'} />
+      <Icon name={type === 'success' ? 'check' : 'alert'} size={18} />
       <span>{children}</span>
     </div>
   )
@@ -176,5 +185,42 @@ export function PasswordChecklist({ password, confirm, email, fullName, id }) {
         )}
       </ul>
     </div>
+  )
+}
+
+export function Avatar({ name, size = 'md' }) {
+  const initials = (name || '')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0].toUpperCase())
+    .join('')
+  return <span className={`avatar avatar-${size}`} aria-hidden="true">{initials}</span>
+}
+
+// Score ring used by the quick check result and the focus timer
+export function Ring({ value, max, size = 120, stroke = 10, tone = 'coral', children }) {
+  const r = (size - stroke) / 2
+  const c = 2 * Math.PI * r
+  const share = max > 0 ? Math.min(1, Math.max(0, value / max)) : 0
+  return (
+    <span className={`ring ring-${tone}`} style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="ring-track" />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          className="ring-fill"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - share)}
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+        />
+      </svg>
+      <span className="ring-label">{children}</span>
+    </span>
   )
 }

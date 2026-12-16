@@ -27,6 +27,18 @@ University Final Year Project (FYP) prototype built with React (Vite), Python Fl
 
 ---
 
+## Interface ("Coach" design)
+Warm sand neutrals, a forest-green card for the thing that matters on each screen and coral for its main action. Light and dark themes, phone first.
+
+- **Navigation**: pill tabs on desktop (Overview, Priorities, Study plan, Courses, Resources, Attention) and an account menu for Profile, System status and Sign out. On phones a bottom tab bar with a coral quick-actions button (add course, focus on the next session, quick check).
+- **Overview**: today's sessions from the study plan with tick-off circles, a focus timer for each session, what to study next, upcoming exams, a quick check suggestion and readiness at a glance.
+- **Quick check**: five self-assessment questions about a topic. The result suggests a confidence and readiness, which are saved to the topic through `PUT /api/topics/<id>`, so they show in its history, priorities and plan.
+- **Focus session**: a timer sized to the planned session. Ticked-off sessions are kept per student in the browser's localStorage for two weeks; nothing about them is sent to the server.
+- **Resources**: every topic as a card with search and a course filter; each opens the YouTube videos for that topic.
+- **Effects** come from [React Bits](https://reactbits.dev): Aurora (WebGL background on the sign-in screens) and Magnet are vendored unchanged in `frontend/src/components/reactbits/`; BlurText, CountUp and SpotlightCard are small dependency-free versions of the React Bits components. All of them respect `prefers-reduced-motion`, and no animation library is added.
+
+---
+
 ## Study Prioritization
 Every topic gets a score from 0 to 100 and a High, Medium or Low priority, with one to three reasons such as "Exam in 5 days" or "Marked Needs Revision". The rules live in `backend/priority.py`, and the weights and thresholds sit in one configuration block at the top of that file.
 
